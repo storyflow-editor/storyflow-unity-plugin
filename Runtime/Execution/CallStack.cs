@@ -118,6 +118,14 @@ namespace StoryFlow.Execution
         /// <summary>Cached parsed options JSON for dialogue nodes (avoids re-parsing on revisits).</summary>
         public JArray CachedOptions;
 
+        /// <summary>
+        /// The image, audio and character a dialogue node's pins gave when the line was entered
+        /// (null until then): a re-render of the same line reuses them, and the node's Image,
+        /// Audio and Character outputs return them. Like <see cref="OutputValues"/>, deliberately
+        /// NOT wiped by <see cref="ClearCache"/>.
+        /// </summary>
+        public string DialogueImage, DialogueAudio, DialogueCharacter;
+
         /// <summary>When true, cached values should be invalidated before next read.</summary>
         public bool Dirty;
 

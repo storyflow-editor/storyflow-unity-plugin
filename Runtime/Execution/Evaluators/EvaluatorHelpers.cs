@@ -465,7 +465,12 @@ namespace StoryFlow.Execution
                 var sourceNode = ctx.ResolveInputNode(charEdge);
                 if (sourceNode != null)
                 {
+                    // The source handle tells a multi-output source (a dialogue's Character
+                    // output, a Run Script output) which output is read.
+                    var prevHandle = ctx.LastSourceHandle;
+                    ctx.LastSourceHandle = charEdge.SourceHandle;
                     string evaluated = StringEvaluator.EvaluateFromNode(ctx, sourceNode);
+                    ctx.LastSourceHandle = prevHandle;
                     if (!string.IsNullOrEmpty(evaluated))
                         return evaluated;
                 }

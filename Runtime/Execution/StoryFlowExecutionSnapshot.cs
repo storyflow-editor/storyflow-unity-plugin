@@ -67,6 +67,8 @@ namespace StoryFlow.Execution
             target.LoopArray = List(value.LoopArray, Variant); target.LoopMapEntries = List(value.LoopMapEntries, Entry);
             target.LoopKey = Variant(value.LoopKey); target.LoopValue = Variant(value.LoopValue);
             target.OutputValues = Map(value.OutputValues, Variant); target.Dirty = value.Dirty;
+            target.DialogueImage = Text(value.DialogueImage); target.DialogueAudio = Text(value.DialogueAudio);
+            target.DialogueCharacter = Text(value.DialogueCharacter);
             // Parsed authored JSON is a read-only cache, not execution state. Reparse lazily.
         });
         internal LoopContext Loop(LoopContext value) => Object(value, () => new LoopContext(), target =>

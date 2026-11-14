@@ -35,11 +35,16 @@ namespace StoryFlow.Execution.NodeHandlers
             var state = context.CurrentDialogueState;
             state.NodeId = node.Id;
 
+            // 0. The Image, Audio and Character pins: the wired value, else the one picked in the
+            // node. Evaluated when the line is entered by a wire; a re-render of the same line
+            // (a Set* fallthrough, an input) keeps what they gave, and so do the node's outputs.
+            var runtimeState = context.GetNodeRuntimeState(node.Id);
+            if (isFreshEntry || runtimeState.DialogueCharacter == null) runtimeState.DialogueCharacter = CharacterInput(context, node);
+            if (isFreshEntry || runtimeState.DialogueImage == null) runtimeState.DialogueImage = ImageInput(context, node);
+            if (isFreshEntry || runtimeState.DialogueAudio == null) runtimeState.DialogueAudio = AudioInput(context, node);
+
             // 1. Resolve character FIRST (before text interpolation so {Character.Name} works).
-            // Id-first per contract §4: characterRefId, with the authored path field as the
-            // fall-back — settled in the context's one resolution point.
-            var characterPath = context.ResolveCharacterRef(
-                node.GetData("characterRefId"), node.GetData("character"));
+            var characterPath = runtimeState.DialogueCharacter;
             state.CharacterReference = characterPath;
             if (!string.IsNullOrEmpty(characterPath))
             {
@@ -100,7 +105,7 @@ namespace StoryFlow.Execution.NodeHandlers
                 : "";
 
             // 4. Resolve image
-            var imageKey = node.GetData("image");
+            var imageKey = runtimeState.DialogueImage;
             bool imageReset = node.GetDataBool("imageReset");
 
             if (!string.IsNullOrEmpty(imageKey))
@@ -129,7 +134,7 @@ namespace StoryFlow.Execution.NodeHandlers
             }
 
             // 5. Resolve audio
-            var audioKey = node.GetData("audio");
+            var audioKey = runtimeState.DialogueAudio;
             if (!string.IsNullOrEmpty(audioKey))
             {
                 component.Trace($"AUDIO \"{audioKey}\"");
@@ -148,7 +153,6 @@ namespace StoryFlow.Execution.NodeHandlers
 
             // 6. Build text blocks
             state.TextBlocks.Clear();
-            var runtimeState = context.GetNodeRuntimeState(node.Id);
             var textBlocksJson = node.GetData("textBlocks");
             if (!string.IsNullOrEmpty(textBlocksJson))
             {
@@ -342,6 +346,56 @@ namespace StoryFlow.Execution.NodeHandlers
                 component.Trace($"TAG \"{tag}\"");
                 component.BroadcastDialogueTag(tag);
             }
+        }
+
+        // The picked character is id-first per contract §4: characterRefId, with the authored path
+        // field as the fall-back, settled in the context's one resolution point. A wired value is a
+        // path or an id as the character evaluator returns it; FindCharacter resolves either, as for
+        // Get Character Var's wired character. The picked value is read only when nothing is wired,
+        // so a wired-over dangling id never warns.
+        private static string CharacterInput(StoryFlowExecutionContext ctx, StoryFlowNode node) =>
+            WiredOrPicked(ctx, node, StoryFlowHandles.In_DialogueCharacter,
+                () => ctx.ResolveCharacterRef(node.GetData("characterRefId"), node.GetData("character")));
+
+        private static string ImageInput(StoryFlowExecutionContext ctx, StoryFlowNode node) =>
+            WiredOrPicked(ctx, node, StoryFlowHandles.In_DialogueImage, () => node.GetData("image"));
+
+        private static string AudioInput(StoryFlowExecutionContext ctx, StoryFlowNode node) =>
+            WiredOrPicked(ctx, node, StoryFlowHandles.In_DialogueAudio, () => node.GetData("audio"));
+
+        // The wired value, even an empty one, as the HTML runtime's getImageInput and its twins read it;
+        // the picked one when the pin has no wire or its source node is gone.
+        private static string WiredOrPicked(StoryFlowExecutionContext ctx, StoryFlowNode node, string pin, System.Func<string> picked)
+        {
+            var edge = ctx.CurrentScript?.FindInputEdge(node.Id, pin);
+            var source = edge != null ? ctx.ResolveInputNode(edge) : null;
+            if (source == null) return picked();
+            var prevHandle = ctx.LastSourceHandle;
+            ctx.LastSourceHandle = edge.SourceHandle;
+            string value = StringEvaluator.EvaluateFromNode(ctx, source);
+            ctx.LastSourceHandle = prevHandle;
+            return value;
+        }
+
+        /// <summary>
+        /// A dialogue node read through its Image, Audio or Character output: what the line showed,
+        /// or, for a line not shown yet, what its pins give now. False for any other output.
+        /// </summary>
+        internal static bool TryReadMediaOutput(StoryFlowExecutionContext ctx, StoryFlowNode node, string sourceHandle, out string value)
+        {
+            var state = ctx.GetNodeRuntimeState(node.Id);
+            if (sourceHandle == StoryFlowHandles.Source(node.Id, StoryFlowHandles.Out_DialogueImage))
+                value = state.DialogueImage ?? ImageInput(ctx, node);
+            else if (sourceHandle == StoryFlowHandles.Source(node.Id, StoryFlowHandles.Out_DialogueAudio))
+                value = state.DialogueAudio ?? AudioInput(ctx, node);
+            else if (sourceHandle == StoryFlowHandles.Source(node.Id, StoryFlowHandles.Out_DialogueCharacter))
+                value = state.DialogueCharacter ?? CharacterInput(ctx, node);
+            else
+            {
+                value = null;
+                return false;
+            }
+            return true;
         }
     }
 }

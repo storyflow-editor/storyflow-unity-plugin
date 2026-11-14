@@ -272,7 +272,12 @@ namespace StoryFlow.Execution.NodeHandlers
                             }
                             else
                             {
-                                var handleSuffix = paramType + "-param-" + paramId;
+                                // A map pin bakes its key and value types into the handle
+                                // (target-<rs>-map-<k>-<v>-param-<id>), as the editor draws it
+                                var typeSegment = paramType == "map"
+                                    ? "map-" + (param.Value<string>("keyType") ?? "string") + "-" + (param.Value<string>("valueType") ?? "string")
+                                    : paramType;
+                                var handleSuffix = typeSegment + "-param-" + paramId;
                                 value = StoryFlowEvaluator.EvaluateTyped(context, node.Id, handleSuffix, paramType);
                             }
 

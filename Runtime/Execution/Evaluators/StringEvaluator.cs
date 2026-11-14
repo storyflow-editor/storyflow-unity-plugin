@@ -55,7 +55,10 @@ namespace StoryFlow.Execution
                 bool characterName = (node.Type == StoryFlowNodeType.GetCharacterVar ||
                     node.Type == StoryFlowNodeType.SetCharacterVar) &&
                     StoryFlowCharacterTokens.IsCharacterNameBuiltin(node.GetData("variableName"));
-                bool skipCache = EvaluatorHelpers.ShouldSkipCache(node.Type) || characterName;
+                // A dialogue node answers each output from its own state, so one cached string
+                // would hand its Image output to a read of its Character output.
+                bool skipCache = EvaluatorHelpers.ShouldSkipCache(node.Type) || characterName ||
+                    node.Type == StoryFlowNodeType.Dialogue;
                 bool arrayElement = node.Type == StoryFlowNodeType.GetStringArrayElement ||
                     node.Type == StoryFlowNodeType.GetRandomStringArrayElement ||
                     node.Type == StoryFlowNodeType.ForEachStringLoop;
@@ -204,6 +207,13 @@ namespace StoryFlow.Execution
                         ctx, node.Id, StoryFlowHandles.In_ImageInput, node.GetData("value"));
                 }
 
+                // Play Audio's audio output likewise gives the audio it plays
+                case StoryFlowNodeType.PlayAudio:
+                {
+                    return StoryFlowEvaluator.EvaluateStringWithDefault(
+                        ctx, node.Id, StoryFlowHandles.In_AudioInput, node.GetData("value"));
+                }
+
                 case StoryFlowNodeType.GetCharacterVar:
                 case StoryFlowNodeType.SetCharacterVar:
                 {
@@ -300,6 +310,8 @@ namespace StoryFlow.Execution
 
                 case StoryFlowNodeType.Dialogue:
                 {
+                    if (NodeHandlers.DialogueNodeHandler.TryReadMediaOutput(ctx, node, ctx.LastSourceHandle, out var media))
+                        return media ?? "";
                     var runtimeState = ctx.GetNodeRuntimeState(node.Id);
                     if (runtimeState.OutputValues != null)
                     {

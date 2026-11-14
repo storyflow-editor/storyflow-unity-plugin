@@ -61,6 +61,15 @@ namespace StoryFlow.Data
         public const string In_AudioInput = "audio-audio-input";
         public const string In_CharacterInput = "character-character-input";
 
+        // Dialogue node media pins: the typed inputs beside the picked image, audio and
+        // character, and the outputs that give what the line showed.
+        public const string In_DialogueImage = "image-image-ref";
+        public const string In_DialogueAudio = "audio-audio-ref";
+        public const string In_DialogueCharacter = "character-character-ref";
+        public const string Out_DialogueImage = "image-image-out";
+        public const string Out_DialogueAudio = "audio-audio-out";
+        public const string Out_DialogueCharacter = "character-character-out";
+
         // Map handles — the key/value types are baked into the handle ID itself:
         //   Source: "source-{nodeId}-map-{keyType}-{valueType}"             (no optionId)
         //   Target: "target-{nodeId}-map-{keyType}-{valueType}-{optionId}"
