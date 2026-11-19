@@ -104,13 +104,13 @@ namespace StoryFlow.Editor
         /// <summary>
         /// Cleans up the leftovers chosen, in Find's order, as a sync cleans up the assets it owns. One nothing uses is
         /// removed (StoryFlowReconcile.RemoveEach), the ones removed before it no use of it, and the folders the
-        /// removals empty are pruned. One something uses takes the place of its pair when nothing uses the pair: the
-        /// pair moves aside, the leftover moves to the pair's path and takes its content, the project and its record
-        /// list the leftover in the pair's place, and the pair goes. Whatever holds the leftover's GUID, a scene or a
-        /// prefab, then gets the current item. Any other leftover stays, and the report says why and what uses it; a
-        /// script that stays is marked removed, so starting it refuses instead of playing its old content. A medium is
-        /// never removed, and one gone since it was found or no longer a leftover is left as it is. Nothing is done
-        /// while the editor plays or compiles. Logs the report.
+        /// removals empty are pruned. One something uses takes the place of its pair when nothing uses the pair and the
+        /// project asset can be written (TakeOver): the leftover moves to the pair's path and takes its content, the
+        /// project asset is written listing the leftover in the pair's place, and only then does the pair go. Whatever
+        /// holds the leftover's GUID, a scene or a prefab, then gets the current item. Any other leftover stays, and
+        /// the report says why and what uses it; a script that stays is marked removed, so starting it refuses instead
+        /// of playing its old content. A medium is never removed, and one gone since it was found or no longer a
+        /// leftover is left as it is. Nothing is done while the editor plays or compiles. Logs the report.
         /// </summary>
         public static StoryFlowImportReport CleanUp(IEnumerable<StoryFlowLeftover> chosen)
         {
@@ -148,7 +148,8 @@ namespace StoryFlow.Editor
                 }, kept);
 
             var touched = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-            var changedProjects = new List<Target>();
+            // Whether each project asset can be written, settled once
+            var writable = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             for (int index = 0; index < targets.Count; index++)
             {
                 var target = targets[index];
@@ -162,12 +163,10 @@ namespace StoryFlow.Editor
                 if (!kept.TryGetValue(index, out string blocker)) continue;
                 if (used.TryGetValue(index, out var stillUsing) && target.Leftover.PairedWith != null)
                 {
-                    string refusal = TakeOver(target, stillUsing, users, report);
+                    string refusal = TakeOver(target, stillUsing, users, writable, report);
                     if (refusal == null)
                     {
                         Touch(touched, target);
-                        if (!changedProjects.Exists(other => other.Project == target.Project))
-                            changedProjects.Add(target);
                         continue;
                     }
                     blocker += ", and " + refusal;
@@ -175,8 +174,6 @@ namespace StoryFlow.Editor
                 Keep(target, blocker, report);
             }
 
-            foreach (var target in changedProjects)
-                StoryFlowImporter.WriteProjectAsset(target.Project, target.ProjectPath, report);
             foreach (var folders in touched) StoryFlowReconcile.PruneFolders(folders.Value, folders.Key);
             Log(report);
             return report;
@@ -423,12 +420,14 @@ namespace StoryFlow.Editor
         /// <summary>
         /// Gives the target leftover, which something uses, the place of its pair when nothing uses the pair: the pair
         /// moves aside, the leftover moves to its path and takes its content (StoryFlowImporter.TakeContent), the
-        /// project and its record list the leftover in its place, and the pair goes. The removal comes last, as it
-        /// alone can't be undone: a step that fails before it puts the moves back. Null when the leftover took the
-        /// place, else why not.
+        /// project asset is written listing the leftover in the pair's place, and only then does the pair go. So the
+        /// project asset on disk always names an asset that is there. Whether the project asset can be written is
+        /// settled with the checks that change nothing, once for each project (writable). A step that fails before the
+        /// write puts the moves back, and one that can't move back is listed where it is. When the write itself fails,
+        /// the pair stays aside, pending. Null when the leftover took the place, else why not.
         /// </summary>
         private static string TakeOver(Target target, List<string> stillUsing, Dictionary<string, List<string>> users,
-            StoryFlowImportReport report)
+            Dictionary<string, bool> writable, StoryFlowImportReport report)
         {
             string old = target.Path;
             string place = target.Leftover.PairedWith;
@@ -440,6 +439,17 @@ namespace StoryFlow.Editor
             if (StoryFlowReconcile.ReadOnlyRefusal(old) != null)
                 return $"its file is read-only, so it can't take the place of its pair {place}";
             if (StoryFlowReconcile.ReadOnlyRefusal(place) != null) return $"the file of its pair {place} is read-only";
+            // Last, as under version control it checks the project asset out
+            if (!writable.TryGetValue(target.ProjectPath, out bool canWrite))
+            {
+                writable[target.ProjectPath] = canWrite =
+                    StoryFlowImporter.TryMakeAssetWritable(target.ProjectPath, report);
+            }
+            if (!canWrite)
+            {
+                return $"the project asset {target.ProjectPath} can't be written, so it can't take the place of its " +
+                       $"pair {place}";
+            }
 
             var none = Array.Empty<string>();
             string aside = StoryFlowReconcile.FreePathBeside(place, "_Replaced", none);
@@ -447,43 +457,64 @@ namespace StoryFlow.Editor
                 return $"its pair {place} could not move aside because {reason}";
             if (!StoryFlowReconcile.MoveTo(old, place, none, out reason))
             {
-                StoryFlowReconcile.MoveTo(aside, place, none, out _);
+                PutPairBack(aside, place, report);
                 return $"it could not move to {place} because {reason}";
             }
             if (!StoryFlowImporter.TakeContent(current, LoadOfKind(place, target.Leftover.Kind), place, report))
             {
-                StoryFlowReconcile.MoveTo(place, old, none, out _);
-                StoryFlowReconcile.MoveTo(aside, place, none, out _);
-                return "the current content could not be written into it";
+                string refusal = "the current content could not be written into it";
+                if (!StoryFlowReconcile.MoveTo(place, old, none, out reason))
+                    refusal += $", nor could it move back to {old} because {reason}";
+                PutPairBack(aside, place, report);
+                return refusal;
             }
             report.Moved.Add($"Moved {old} to {place}: {LeftBehind}, and {StoryFlowReconcile.StillUse(stillUsing)}, " +
                              "so it took the place of the copy syncs made there and holds its content now.");
 
-            // The project and its record list it in the pair's place
+            // The project and its record list it in the pair's place, written before the pair can go. A pair that
+            // stays is pending in the record, so the next sync removes it.
             var entry = project.OwnedEntries.Find(item =>
                 item.Kind == target.Leftover.Kind && item.Guid == target.PairGuid);
             var pairEntry = entry != null ? StoryFlowReconcile.Copy(entry) : null;
+            if (pairEntry != null) pairEntry.Pending = true;
             if (entry != null) entry.Guid = target.Guid;
             PutInPlaceOf(project, current, LoadOfKind(place, target.Leftover.Kind));
+            string kept = $"Kept {aside}: the copy syncs made at {place} before {old} took its place, but ";
+            if (!StoryFlowImporter.WriteProjectAsset(project, target.ProjectPath, report))
+            {
+                if (pairEntry != null) project.OwnedEntries.Add(pairEntry);
+                report.Kept.Add(kept + $"the project asset {target.ProjectPath} could not be saved, so its file " +
+                                "still lists this copy.");
+                return null;
+            }
 
-            var kept = new Dictionary<int, string>();
-            if (StoryFlowReconcile.RemoveEach(new List<string> { aside }, (index, removed) => null, kept).Count > 0)
+            var refused = new Dictionary<int, string>();
+            if (StoryFlowReconcile.RemoveEach(new List<string> { aside }, (index, removed) => null, refused).Count > 0)
             {
                 report.Removed.Add(
                     $"Removed the copy syncs made at {place}: nothing used it, and {old} took its place.");
             }
-            else if (kept.TryGetValue(0, out string why))
+            else if (refused.TryGetValue(0, out string why))
             {
-                // Pending, so the next sync removes it
                 if (pairEntry != null)
                 {
-                    pairEntry.Pending = true;
                     project.OwnedEntries.Add(pairEntry);
+                    StoryFlowImporter.WriteProjectAsset(project, target.ProjectPath, report);
                 }
-                report.Kept.Add(
-                    $"Kept {aside}: the copy syncs made at {place} before {old} took its place, but {why}.");
+                report.Kept.Add(kept + why + ".");
             }
             return null;
+        }
+
+        /// <summary>
+        /// Moves the pair back from aside to its place, where the take-over found it. When it can't, the report says
+        /// where it is.
+        /// </summary>
+        private static void PutPairBack(string aside, string place, StoryFlowImportReport report)
+        {
+            if (StoryFlowReconcile.MoveTo(aside, place, Array.Empty<string>(), out string reason)) return;
+            report.Kept.Add(
+                $"Kept {aside}: the copy syncs made at {place}, but it could not move back there because {reason}.");
         }
 
         private static UnityEngine.Object LoadOfKind(string path, StoryFlowOwnedKind kind)

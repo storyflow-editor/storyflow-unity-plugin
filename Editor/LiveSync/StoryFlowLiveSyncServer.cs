@@ -614,8 +614,7 @@ namespace StoryFlow.Editor
 
                 if (report.HasFailures)
                 {
-                    AddLog($"Import finished with {report.FailedCount} failure(s) — " +
-                           $"{report.Summarize()}. {counts}");
+                    AddLog($"Import finished with {report.FailedCount} failure(s): {counts}, {report.Summarize()}");
                     foreach (var failure in report.Failures)
                         AddLog("  " + failure);
                 }

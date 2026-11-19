@@ -113,6 +113,14 @@ namespace StoryFlow.Tests
             Run(nameof(PairsCharactersByTheirId), PairsCharactersByTheirId);
             Run(nameof(TakesOverOldGuidWhenCurrentIsUnused), TakesOverOldGuidWhenCurrentIsUnused);
             Run(nameof(TakesOverACharacterToo), TakesOverACharacterToo);
+            Run(nameof(TakeOverWaitsForAWritableProjectAsset), TakeOverWaitsForAWritableProjectAsset);
+            Run(nameof(TakeOverKeepsThePairWhenTheProjectAssetFailsToSave),
+                TakeOverKeepsThePairWhenTheProjectAssetFailsToSave);
+            Run(nameof(TakeOverPutsEverythingBackWhenTheContentFailsToSave),
+                TakeOverPutsEverythingBackWhenTheContentFailsToSave);
+            Run(nameof(TakeOverReportsAPairItCouldNotMoveBack), TakeOverReportsAPairItCouldNotMoveBack);
+            Run(nameof(TakeOverReportsAnOlderCopyItCouldNotMoveBack), TakeOverReportsAnOlderCopyItCouldNotMoveBack);
+            Run(nameof(LiveSyncNamesTheCommandAfterAFailure), LiveSyncNamesTheCommandAfterAFailure);
             Run(nameof(MarksKeptLeftoverRemoved), MarksKeptLeftoverRemoved);
             Run(nameof(SyncCountsLeftoversAndNamesTheCommand), SyncCountsLeftoversAndNamesTheCommand);
             Run(nameof(IgnoresWhatASwitchForgot), IgnoresWhatASwitchForgot);
@@ -3677,6 +3685,212 @@ namespace StoryFlow.Tests
             }
         }
 
+        // The take-over's failures. Each leaves no script missing: the project asset on disk always names an asset that
+        // is there.
+
+        private static void TakeOverWaitsForAWritableProjectAsset()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = SyncATakeOver(sync, out string old, out string place);
+                string oldGuid = AssetDatabase.AssetPathToGUID(old);
+                string currentGuid = AssetDatabase.AssetPathToGUID(place);
+                var current = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(place);
+                var leftovers = StoryFlowLeftovers.Find(project);
+                // A teammate holds the project asset checked out, as Perforce and Plastic lock it
+                EditorStubs.VersionControlActive = true;
+                EditorStubs.CheckoutDenied.Add(SyncProjectAsset);
+                EditorStubs.Calls.Clear();
+
+                var report = StoryFlowLeftovers.CleanUp(leftovers);
+
+                AssertEqual(0, EditorStubs.CountCalls("MoveAsset:"), "nothing moves");
+                AssertEqual(old, AssetDatabase.GUIDToAssetPath(oldGuid), "the older copy stays where it is");
+                AssertEqual(place, AssetDatabase.GUIDToAssetPath(currentGuid), "and so does the current one");
+                AssertTrue(ReferenceEquals(current, project.GetScriptByPath("act1/intro.json")),
+                    "which the project still lists");
+                string kept = "Kept " + old + ": an earlier sync left it behind, but " + UserScene + " still uses " +
+                    "it, and the project asset " + SyncProjectAsset + " can't be written, so it can't take the place " +
+                    "of its pair " + place + ".";
+                AssertEqual(kept, string.Join("|", report.Kept), "the report says why");
+                AssertTrue(Marked(old), "and the older copy is marked removed");
+                AssertTrue(report.Failures.Count == 1 && report.Failures[0].Path == SyncProjectAsset,
+                    "the refused checkout is the one failure: " + string.Join("|", report.Failures));
+
+                // Read-only with no version control: the same
+                EditorStubs.VersionControlActive = false;
+                EditorStubs.CheckoutDenied.Clear();
+                SetReadOnly(SyncProjectAsset, true);
+                EditorStubs.Calls.Clear();
+                report = StoryFlowLeftovers.CleanUp(StoryFlowLeftovers.Find(project));
+                AssertEqual(0, EditorStubs.CountCalls("MoveAsset:"), "nothing moves when it is read-only either");
+                AssertEqual(kept, string.Join("|", report.Kept), "for the same reason");
+                SetReadOnly(SyncProjectAsset, false);
+            }
+        }
+
+        private static void TakeOverKeepsThePairWhenTheProjectAssetFailsToSave()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = SyncATakeOver(sync, out string old, out string place);
+                string oldGuid = AssetDatabase.AssetPathToGUID(old);
+                string currentGuid = AssetDatabase.AssetPathToGUID(place);
+                var script = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(old);
+                var leftovers = StoryFlowLeftovers.Find(project);
+                // It can be checked out, but its save fails
+                EditorStubs.WriteFailurePaths.Add(SyncProjectAsset);
+
+                var report = StoryFlowLeftovers.CleanUp(leftovers);
+
+                string aside = SyncOutput + "/act1/intro_Replaced.asset";
+                AssertEqual(place, AssetDatabase.GUIDToAssetPath(oldGuid), "the older copy takes the place");
+                AssertEqual(1, report.Moved.Count, "as the report says");
+                AssertEqual(aside, AssetDatabase.GUIDToAssetPath(currentGuid),
+                    "but the current copy, which the project asset's file still names, is not removed");
+                AssertTrue(!EditorStubs.HasCall("MoveAssetToTrash:" + aside) &&
+                    !EditorStubs.HasCall("DeleteAsset:" + aside), "nothing tries to remove it");
+                AssertEqual("Kept " + aside + ": the copy syncs made at " + place + " before " + old + " took its " +
+                    "place, but the project asset " + SyncProjectAsset + " could not be saved, so its file still " +
+                    "lists this copy.", string.Join("|", report.Kept), "the report says why");
+                AssertTrue(project.OwnedEntries.Exists(entry => entry.Guid == currentGuid && entry.Pending),
+                    "the record keeps it pending");
+
+                // The next sync, which can save the project asset, removes it
+                EditorStubs.WriteFailurePaths.Clear();
+                project = sync.Sync(TakeOverBuild());
+                AssertEqual("", AssetDatabase.GUIDToAssetPath(currentGuid), "the next sync removes it");
+                AssertEqual(oldGuid, FindEntry(project.OwnedEntries, IdB)?.Guid, "and carries the older copy on");
+                AssertTrue(ReferenceEquals(script, project.GetScriptByPath("act1/intro.json")),
+                    "which the project lists");
+            }
+        }
+
+        private static void TakeOverPutsEverythingBackWhenTheContentFailsToSave()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = SyncATakeOver(sync, out string old, out string place);
+                string oldGuid = AssetDatabase.AssetPathToGUID(old);
+                string currentGuid = AssetDatabase.AssetPathToGUID(place);
+                var script = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(old);
+                var current = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(place);
+                var leftovers = StoryFlowLeftovers.Find(project);
+                // The older copy's file, once at the current one's path, can't be written
+                EditorStubs.WriteFailurePaths.Add(place);
+
+                var report = StoryFlowLeftovers.CleanUp(leftovers);
+
+                AssertEqual(old, AssetDatabase.GUIDToAssetPath(oldGuid), "the older copy moves back");
+                AssertEqual(place, AssetDatabase.GUIDToAssetPath(currentGuid), "and so does the current one");
+                AssertTrue(!EditorStubs.HasCall("MoveAssetToTrash:" + SyncOutput + "/act1/intro_Replaced.asset"),
+                    "which nothing removes");
+                AssertTrue(ReferenceEquals(current, project.GetScriptByPath("act1/intro.json")),
+                    "the project still lists the current copy");
+                AssertEqual("scripts/intro.json", script.ScriptPath,
+                    "the older copy holds its own content again, as its file does");
+                AssertTrue(Marked(old), "kept, marked removed");
+                AssertEqual("Kept " + old + ": an earlier sync left it behind, but " + UserScene + " still uses it, " +
+                    "and the current content could not be written into it.", string.Join("|", report.Kept),
+                    "the report says why");
+                AssertEqual(0, report.Moved.Count + report.Removed.Count, "nothing moved or removed");
+                AssertTrue(report.Failures.Count == 1 && report.Failures[0].Path == place,
+                    "the failed save is the one failure: " + string.Join("|", report.Failures));
+            }
+        }
+
+        private static void TakeOverReportsAPairItCouldNotMoveBack()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = SyncATakeOver(sync, out string old, out string place);
+                string oldGuid = AssetDatabase.AssetPathToGUID(old);
+                string currentGuid = AssetDatabase.AssetPathToGUID(place);
+                var leftovers = StoryFlowLeftovers.Find(project);
+                // A processor refuses to move the older copy, then to move the current one back from aside
+                string aside = SyncOutput + "/act1/intro_Replaced.asset";
+                EditorStubs.RefusedMoves.Add(old);
+                EditorStubs.RefusedMoves.Add(aside);
+
+                var report = StoryFlowLeftovers.CleanUp(leftovers);
+
+                AssertEqual(old, AssetDatabase.GUIDToAssetPath(oldGuid), "the older copy stays where it was");
+                AssertEqual(aside, AssetDatabase.GUIDToAssetPath(currentGuid), "the current one is left aside");
+                string refused = "Unity refused to move it (Asset move was refused by an AssetModificationProcessor)";
+                AssertEqual("Kept " + aside + ": the copy syncs made at " + place + ", but it could not move back " +
+                    "there because " + refused + ".|Kept " + old + ": an earlier sync left it behind, but " +
+                    UserScene + " still uses it, and it could not move to " + place + " because " + refused + ".",
+                    string.Join("|", report.Kept), "the report says where each one is and why");
+                AssertTrue(Marked(old), "the older copy is marked removed");
+
+                // The next sync puts the current copy back at its path
+                EditorStubs.RefusedMoves.Clear();
+                project = sync.Sync(TakeOverBuild(), out var next);
+                AssertEqual(place, AssetDatabase.GUIDToAssetPath(currentGuid), "the next sync moves it back");
+                AssertTrue(next.Moved.Contains("Moved " + aside + " to " + place + "."),
+                    "and says so: " + string.Join("|", next.Moved));
+            }
+        }
+
+        private static void TakeOverReportsAnOlderCopyItCouldNotMoveBack()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = SyncATakeOver(sync, out string old, out string place);
+                string oldGuid = AssetDatabase.AssetPathToGUID(old);
+                string currentGuid = AssetDatabase.AssetPathToGUID(place);
+                var script = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(old);
+                var leftovers = StoryFlowLeftovers.Find(project);
+                // The older copy's file can't take the content at the current one's path, nor move back from there
+                EditorStubs.WriteFailurePaths.Add(place);
+                EditorStubs.RefusedMoveTargets.Add(old);
+
+                var report = StoryFlowLeftovers.CleanUp(leftovers);
+
+                string aside = SyncOutput + "/act1/intro_Replaced.asset";
+                AssertEqual(place, AssetDatabase.GUIDToAssetPath(oldGuid),
+                    "the older copy stays at the current one's path");
+                AssertEqual(aside, AssetDatabase.GUIDToAssetPath(currentGuid), "so the current one stays aside");
+                AssertEqual("Kept " + aside + ": the copy syncs made at " + place + ", but it could not move back " +
+                    "there because Unity refused to move it (Destination path name does already exist).|Kept " +
+                    place + ": an earlier sync left it behind, but " + UserScene + " still uses it, and the current " +
+                    "content could not be written into it, nor could it move back to " + old + " because Unity " +
+                    "refused to move it (Asset move was refused by an AssetModificationProcessor)." + NotMarked,
+                    string.Join("|", report.Kept), "the report says where each one is and why");
+
+                // The next sync imports the script into the older copy at its path, and removes the copy left aside
+                EditorStubs.WriteFailurePaths.Clear();
+                EditorStubs.RefusedMoveTargets.Clear();
+                project = sync.Sync(TakeOverBuild());
+                AssertTrue(ReferenceEquals(script, project.GetScriptByPath("act1/intro.json")) &&
+                    script.ScriptPath == "act1/intro.json" && !Marked(place),
+                    "the next sync imports the current script into the older copy, at its path");
+                AssertEqual("", AssetDatabase.GUIDToAssetPath(currentGuid), "and removes the copy left aside");
+            }
+        }
+
+        /// <summary>
+        /// Syncs a take-over's case: before the ownership record, intro moves from scripts to act1 and a scene holds
+        /// its older copy, then a newer StoryFlow Editor's first sync adopts the build. Gives the project, the older
+        /// copy's path and the current one's.
+        /// </summary>
+        private static StoryFlowProjectAsset SyncATakeOver(SyncFixture sync, out string old, out string place)
+        {
+            sync.SyncBeforeTheRecord(new SyncBuild().Script("main.json", IdA)
+                .Script("scripts/intro.json", IdB, line: "old").Nodes("scripts/intro.json", "intro-1"));
+            old = SyncOutput + "/scripts/intro.asset";
+            place = SyncOutput + "/act1/intro.asset";
+            sync.UserSceneUses(old);
+            return sync.Sync(TakeOverBuild());
+        }
+
+        /// <summary>The build of the take-over's case once intro moved to act1.</summary>
+        private static SyncBuild TakeOverBuild()
+        {
+            return new SyncBuild().Script("act1/intro.json", IdB, line: "new").Nodes("act1/intro.json", "intro-1")
+                .Script("main.json", IdA);
+        }
+
         private static void MarksKeptLeftoverRemoved()
         {
             using (var sync = new SyncFixture())
@@ -3797,6 +4011,32 @@ namespace StoryFlow.Tests
                 AssertTrue(!report.Summarize().Contains("leftover") &&
                     !sync.Logs.Exists(line => line.Contains("Clean Up Leftovers")),
                     "and the command goes unnamed: " + report.Summarize());
+            }
+        }
+
+        private static void LiveSyncNamesTheCommandAfterAFailure()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.SyncBeforeTheRecord(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Script("scripts/side.json", IdB));
+                // main changes while its asset is read-only, which the sync reports as a failure
+                SetReadOnly(SyncOutput + "/scripts/main.asset", true);
+                string folder = Path.Combine(sync.Root, "build");
+                new SyncBuild().Script("scripts/main.json", IdA, line: "changed").WriteTo(folder);
+
+                var window = ScriptableObject.CreateInstance<StoryFlowLiveSyncServer>();
+                const BindingFlags member = BindingFlags.NonPublic | BindingFlags.Instance;
+                typeof(StoryFlowLiveSyncServer).GetMethod("PerformImport", member)
+                    .Invoke(window, new object[] { folder, SyncOutput });
+                var log = (List<string>)typeof(StoryFlowLiveSyncServer).GetField("logMessages", member)
+                    .GetValue(window);
+
+                string line = log.Find(entry => entry.Contains("Import finished with"));
+                AssertTrue(line != null && line.Contains("] Import finished with 1 failure(s): Sync Fixture (") &&
+                    line.EndsWith(", 1 leftover to review in Tools > StoryFlow > Clean Up Leftovers...",
+                        StringComparison.Ordinal) && !line.Contains("...."),
+                    "the failure line names the command at its end, its own dots ending the line: " + line);
             }
         }
 

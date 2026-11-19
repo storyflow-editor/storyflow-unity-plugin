@@ -36,7 +36,11 @@ namespace StoryFlow.Editor
         private MessageType statusType = MessageType.None;
         private Vector2 scroll;
 
+        // OnGUI is a message Unity calls by name: Unity's EditorWindow declares none. The build-verification stubs
+        // declare a virtual one, which this would hide.
+#pragma warning disable CS0114
         private void OnGUI()
+#pragma warning restore CS0114
         {
             EditorGUILayout.Space(8);
             EditorGUILayout.HelpBox(

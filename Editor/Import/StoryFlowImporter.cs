@@ -1234,41 +1234,58 @@ namespace StoryFlow.Editor
         /// Gives taker, the asset at assetPath, every serialized field of current, an asset of its type: an older
         /// copy taking the place of its item's current copy (Clean Up Leftovers), so whatever holds the older copy's
         /// GUID gets the current content. Its certified hash comes with the content it certifies, so the next sync
-        /// finds it up to date. Written as every imported asset is, with whether it may be written settled first:
-        /// false, and the asset as it was, when its file is read-only or version control won't check it out. A save
-        /// that fails is in report and leaves the asset dirty and uncertified, as CommitAsset leaves one, for the next
-        /// sync to write.
+        /// finds it up to date. Written as every imported asset is, with whether it may be written settled first.
+        /// True when its file holds the new content. False, the asset holding what its file holds, when the file is
+        /// read-only, version control won't check it out or the save fails, which report says.
         /// </summary>
         internal static bool TakeContent(UnityEngine.Object current, UnityEngine.Object taker, string assetPath,
             StoryFlowImportReport report)
         {
             if (!TryMakeAssetWritable(assetPath, report)) return false;
-            EditorUtility.CopySerialized(current, taker);
-            // Its own file's name, where the copy brought current's
-            taker.name = Path.GetFileNameWithoutExtension(assetPath);
-            // What it built from its old content this session, which no OnEnable will drop
-            if (taker is StoryFlowScriptAsset script) script.InvalidateRuntimeData();
-            EditorUtility.SetDirty(taker);
-            if (!TrySaveAsset(taker, assetPath, report))
+            // What it holds now, to put back should its file not take the new content
+            var held = ScriptableObject.CreateInstance(taker.GetType());
+            try
             {
-                if (taker is StoryFlowScriptAsset unsavedScript)
-                    unsavedScript.ImportedSourceHash = string.Empty;
-                else if (taker is StoryFlowCharacterAsset unsavedCharacter)
-                    unsavedCharacter.ImportedSourceHash = string.Empty;
+                EditorUtility.CopySerialized(taker, held);
+                FillFrom(taker, current, assetPath);
+                EditorUtility.SetDirty(taker);
+                if (TrySaveAsset(taker, assetPath, report)) return true;
+                // As its file holds it, so a later save of the asset changes nothing
+                FillFrom(taker, held, assetPath);
+                return false;
             }
-            return true;
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(held);
+            }
+        }
+
+        /// <summary>
+        /// Gives asset, at assetPath, every serialized field of source, an object of its type, and drops what it built
+        /// at run time from the fields it had.
+        /// </summary>
+        private static void FillFrom(UnityEngine.Object asset, UnityEngine.Object source, string assetPath)
+        {
+            EditorUtility.CopySerialized(source, asset);
+            // Its own file's name, where the copy brought source's
+            asset.name = Path.GetFileNameWithoutExtension(assetPath);
+            // No OnEnable follows to drop the caches built from its old content
+            if (asset is StoryFlowScriptAsset script) script.InvalidateRuntimeData();
         }
 
         /// <summary>
         /// Writes the project asset at assetPath, which Clean Up Leftovers changed outside an import: the assets it
         /// lists or the leftovers it leaves alone. Written as every imported asset is (CommitAsset), its certified
-        /// hash cleared: only an import can certify a project asset, so the next sync writes it again.
+        /// hash cleared: only an import can certify a project asset, so the next sync writes it again. True when its
+        /// file holds the change; else report says why.
         /// </summary>
-        internal static void WriteProjectAsset(StoryFlowProjectAsset project, string assetPath,
+        internal static bool WriteProjectAsset(StoryFlowProjectAsset project, string assetPath,
             StoryFlowImportReport report)
         {
+            int failures = report.Failures.Count;
             CommitAsset(project, assetPath, project.ImportedSourceHash, string.Empty, false,
                 hash => project.ImportedSourceHash = hash, report);
+            return report.Failures.Count == failures;
         }
 
         // ================================================================
@@ -2331,7 +2348,7 @@ namespace StoryFlow.Editor
         /// Unity is not driving — including a provider that is configured but offline — and
         /// overwriting it loses the change at the next sync or revert.
         /// </summary>
-        private static bool TryMakeAssetWritable(string assetPath, StoryFlowImportReport report)
+        internal static bool TryMakeAssetWritable(string assetPath, StoryFlowImportReport report)
         {
             if (HasActiveVersionControl())
             {
