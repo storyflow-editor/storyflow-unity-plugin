@@ -201,7 +201,8 @@ namespace StoryFlow.Editor
                 return;
             }
 
-            _plan = StoryFlowReconcilePlanner.Plan(record, _build, Locate, HashBuildMedia());
+            var mediaHashes = HashBuildMedia();
+            _plan = StoryFlowReconcilePlanner.Plan(record, _build, Locate, mediaHashes);
             if (_plan.Skip != null)
             {
                 _olderEditor = _plan.Skip == StoryFlowReconcileSkip.NoManifest && !_build.HasContents;
@@ -231,6 +232,7 @@ namespace StoryFlow.Editor
                                               "Use a separate output folder for each project.";
                 return;
             }
+            if (_plan.MediaHeld) _report.MediaHeldReason = MediaHeldSentence(mediaHashes);
             MoveBeforeImport();
         }
 
@@ -310,6 +312,26 @@ namespace StoryFlow.Editor
                 default:
                     return "The build is older than the last one synced, so it removes nothing newer.";
             }
+        }
+
+        /// <summary>
+        /// Why the sync moves and removes no media: a Data Only sync copies none, and a media file the build lists and
+        /// does not hold, whose source file is most likely missing in StoryFlow Editor, would read as unused. Names the
+        /// first such file and how many more. buildMediaHashes holds each media file the build holds.
+        /// </summary>
+        private string MediaHeldSentence(Dictionary<string, string> buildMediaHashes)
+        {
+            const string held = "Media were neither moved nor removed: ";
+            if (_build.DataOnly) return held + "this was a Data Only sync, which copies no media files.";
+            var missing = _build.Media.FindAll(path => !buildMediaHashes.ContainsKey(path));
+            int more = missing.Count - 1;
+            return more == 0
+                ? held + $"the build lists {missing[0]}, but the file is not in it, most likely because its source " +
+                  "file is missing in StoryFlow Editor. Restore that file or remove the reference to it in StoryFlow " +
+                  "Editor, then sync again."
+                : held + $"the build lists {missing[0]} and {more} more media {(more == 1 ? "file" : "files")} that " +
+                  "are not in it, most likely because their source files are missing in StoryFlow Editor. Restore " +
+                  "those files or remove the references to them in StoryFlow Editor, then sync again.";
         }
 
         /// <summary>
@@ -621,7 +643,9 @@ namespace StoryFlow.Editor
                 _refusedPaths[path] = "the asset there " +
                     (IsItemOfBuild(candidate.Entry)
                         ? "is an older copy of an item the build has elsewhere"
-                        : "belongs to an item that was deleted in StoryFlow Editor") +
+                        : candidate.Entry.Kind == StoryFlowOwnedKind.Media
+                            ? "is a media file nothing in StoryFlow Editor uses any more"
+                            : "belongs to an item that was deleted in StoryFlow Editor") +
                     $", and the sync could not move it aside because {reason}.{inUse} Move or delete that asset by " +
                     "hand, then sync again";
 
@@ -1065,6 +1089,7 @@ namespace StoryFlow.Editor
             {
                 Debug.Log("[StoryFlow] Nothing was moved or removed. " + _report.NotReconciledReason);
             }
+            if (_report.MediaHeldReason != null) Debug.Log("[StoryFlow] " + _report.MediaHeldReason);
             foreach (var lines in new[] { _report.Moved, _report.Removed, _report.Released, _report.Aliased })
             {
                 foreach (string line in lines) Debug.Log("[StoryFlow] " + line);
@@ -1120,12 +1145,22 @@ namespace StoryFlow.Editor
         }
 
         /// <summary>
-        /// Why an owned asset goes when its entry is not carried on: its item was deleted, or it is an older copy.
+        /// Why an owned asset goes when its entry is not carried on: its item was deleted, nothing uses a medium any
+        /// more or it is an older copy.
         /// </summary>
         private string GoneWhy(StoryFlowOwnedEntry entry)
         {
-            return IsItemOfBuild(entry)
-                ? "it is an older copy of an item the build has elsewhere"
+            return IsItemOfBuild(entry) ? "it is an older copy of an item the build has elsewhere" : LeftWhy(entry);
+        }
+
+        /// <summary>
+        /// Why an item left the build: a script, character or Data Asset was deleted in StoryFlow Editor, while a media
+        /// file leaves it once nothing there uses it, though the file may still be in the project.
+        /// </summary>
+        private static string LeftWhy(StoryFlowOwnedEntry entry)
+        {
+            return entry.Kind == StoryFlowOwnedKind.Media
+                ? "nothing in StoryFlow Editor uses it any more"
                 : "it was deleted in StoryFlow Editor";
         }
 
@@ -1136,7 +1171,7 @@ namespace StoryFlow.Editor
         {
             string why = IsItemOfBuild(entry)
                 ? "it is an older copy of an item the build has elsewhere, and another item now has its path"
-                : "it was deleted in StoryFlow Editor and another item now has its path";
+                : LeftWhy(entry) + " and another item now has its path";
             return new Move { Entry = entry, From = path, CandidateIndex = AddCandidate(entry, why) };
         }
 

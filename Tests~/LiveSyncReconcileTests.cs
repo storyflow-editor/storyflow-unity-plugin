@@ -73,6 +73,7 @@ namespace StoryFlow.Tests
             Run(nameof(ProjectSwitchForgetsAndRemovesNothing), ProjectSwitchForgetsAndRemovesNothing);
             Run(nameof(OlderBuildRemovesNothing), OlderBuildRemovesNothing);
             Run(nameof(DataOnlyHoldsMedia), DataOnlyHoldsMedia);
+            Run(nameof(MissingMediaFileHoldsMediaAndIsNamed), MissingMediaFileHoldsMediaAndIsNamed);
             Run(nameof(TornBuildRemovesNothing), TornBuildRemovesNothing);
             Run(nameof(BuildMissingASidecarReconcilesNothing), BuildMissingASidecarReconcilesNothing);
             Run(nameof(SkippedSourcesReconcileNothing), SkippedSourcesReconcileNothing);
@@ -90,6 +91,7 @@ namespace StoryFlow.Tests
             Run(nameof(MovedOutOfTheFolderIsReleased), MovedOutOfTheFolderIsReleased);
             Run(nameof(CurrentSourceKeepsItsAsset), CurrentSourceKeepsItsAsset);
             Run(nameof(RemovedScriptTakesItsMediumAlong), RemovedScriptTakesItsMediumAlong);
+            Run(nameof(HandMovedMediumOnANewMediumsPathIsMovedAside), HandMovedMediumOnANewMediumsPathIsMovedAside);
             Run(nameof(EmptiedFoldersArePruned), EmptiedFoldersArePruned);
             Run(nameof(TrailingSlashNamesTheSameOutputFolder), TrailingSlashNamesTheSameOutputFolder);
 
@@ -2271,6 +2273,50 @@ namespace StoryFlow.Tests
                 var entry = FindEntry(project.OwnedEntries, "images/bg.png");
                 AssertTrue(entry != null && entry.Guid == imageGuid, "the record keeps the image");
                 AssertEqual(1, report.Removed.Count, "only the script is removed");
+                const string held =
+                    "Media were neither moved nor removed: this was a Data Only sync, which copies no media files.";
+                AssertEqual(held, report.MediaHeldReason, "the report says why media were held");
+                AssertTrue(report.ReconcileLines().Contains(held), "the windows' lines say so");
+                AssertTrue(sync.Logs.Contains("[StoryFlow] " + held), "and the console");
+                AssertEqual(null, report.NotReconciledReason, "which is no reason the sync did not reconcile");
+            }
+        }
+
+        private static void MissingMediaFileHoldsMediaAndIsNamed()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA)
+                    .Medium("images/a.png", Bytes(1)).Medium("images/b.png", Bytes(2))
+                    .Medium("images/c.png", Bytes(3)));
+                string b = SyncOutput + "/images/b.png";
+
+                // b is no longer used, and a's source file went missing in StoryFlow Editor: listed, not copied
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Medium("images/a.png", null).Medium("images/c.png", Bytes(3)), out var report);
+
+                AssertTrue(File.Exists(b), "media are held: the medium no longer used stays");
+                AssertTrue(FindEntry(project.OwnedEntries, "images/b.png") != null, "in the record");
+                string held = "Media were neither moved nor removed: the build lists images/a.png, but the file is " +
+                    "not in it, most likely because its source file is missing in StoryFlow Editor. Restore that " +
+                    "file or remove the reference to it in StoryFlow Editor, then sync again.";
+                AssertEqual(held, report.MediaHeldReason, "the report names the missing file");
+                AssertTrue(report.ReconcileLines().Contains(held) && sync.Logs.Contains("[StoryFlow] " + held),
+                    "in the windows' lines and the console");
+
+                sync.Sync(new SyncBuild().Script("scripts/main.json", IdA).Medium("images/a.png", null)
+                    .Medium("images/c.png", null), out report);
+                AssertTrue(report.MediaHeldReason != null && report.MediaHeldReason.StartsWith(
+                        "Media were neither moved nor removed: the build lists images/a.png and 1 more media file " +
+                        "that are not in it, most likely because their source files are missing in StoryFlow Editor. " +
+                        "Restore those files or remove the references to them", StringComparison.Ordinal),
+                    "two missing: the first named, and how many more: " + report.MediaHeldReason);
+                AssertTrue(File.Exists(b), "still held");
+
+                sync.Sync(new SyncBuild().Script("scripts/main.json", IdA).Medium("images/a.png", Bytes(1))
+                    .Medium("images/c.png", Bytes(3)), out report);
+                AssertEqual(null, report.MediaHeldReason, "a build holding every medium it lists holds none back");
+                AssertTrue(!File.Exists(b), "and removes the one no longer used");
             }
         }
 
@@ -2755,15 +2801,40 @@ namespace StoryFlow.Tests
                 sync.Sync(deleted, out var report);
 
                 AssertTrue(File.Exists(side) && File.Exists(image), "a kept script keeps the medium it holds");
-                AssertTrue(report.Kept.Contains("Kept " + image + ": it was deleted in StoryFlow Editor, but " + side +
-                    " still uses it."), "listed with the script: " + string.Join("|", report.Kept));
+                // A medium nothing uses any more may well still be a file of the project: never "deleted"
+                AssertTrue(report.Kept.Contains("Kept " + image + ": nothing in StoryFlow Editor uses it any more, " +
+                    "but " + side + " still uses it."), "listed with the script: " + string.Join("|", report.Kept));
 
                 EditorStubs.DependencyGuids.Remove(AssetDatabase.AssetPathToGUID(UserScene));
                 sync.Sync(deleted, out report);
 
                 AssertTrue(!File.Exists(side) && !File.Exists(image), "removed together, the script first");
-                AssertEqual("Removed " + side + ": it was deleted in StoryFlow Editor.|Removed " + image + ": it was " +
-                    "deleted in StoryFlow Editor.", string.Join("|", report.Removed), "both listed");
+                AssertEqual("Removed " + side + ": it was deleted in StoryFlow Editor.|Removed " + image +
+                    ": nothing in StoryFlow Editor uses it any more.", string.Join("|", report.Removed), "both listed");
+            }
+        }
+
+        private static void HandMovedMediumOnANewMediumsPathIsMovedAside()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA)
+                    .Medium("images/old.png", Bytes(1)));
+                string old = SyncOutput + "/images/old.png";
+                string place = SyncOutput + "/images/new.png";
+                string guid = AssetDatabase.AssetPathToGUID(old);
+                // The user renames the image's asset by hand to where a new image of the build will go
+                AssertEqual("", AssetDatabase.MoveAsset(old, place), "the user's move");
+
+                sync.Sync(new SyncBuild().Script("scripts/main.json", IdA).Medium("images/new.png", Bytes(2)),
+                    out var report);
+
+                string aside = SyncOutput + "/images/new_Replaced.png";
+                AssertTrue(EditorStubs.HasCall("MoveAsset:" + place + "->" + aside), "the old image is moved aside");
+                AssertEqual("", AssetDatabase.GUIDToAssetPath(guid), "and removed, as nothing uses it");
+                AssertTrue(AssetDatabase.AssetPathToGUID(place).Length > 0, "the new image has its path");
+                AssertEqual("Removed " + aside + ": nothing in StoryFlow Editor uses it any more and another item " +
+                    "now has its path.", string.Join("|", report.Removed), "the report never says it was deleted");
             }
         }
 

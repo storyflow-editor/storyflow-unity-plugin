@@ -102,7 +102,8 @@ namespace StoryFlow.Editor
         public List<string> Moved { get; } = new List<string>();
 
         /// <summary>
-        /// Assets removed: their item was deleted in StoryFlow Editor, or the asset is an older copy of one.
+        /// Assets removed: their item was deleted in StoryFlow Editor, nothing there uses a medium any more or the
+        /// asset is an older copy of an item.
         /// </summary>
         public List<string> Removed { get; } = new List<string>();
 
@@ -119,6 +120,12 @@ namespace StoryFlow.Editor
         public string NotReconciledReason { get; internal set; }
 
         /// <summary>
+        /// Null unless a sync that reconciled held its media, moving and removing none of them: a sentence saying why,
+        /// a Data Only sync or a media file the build lists and does not hold, which it names.
+        /// </summary>
+        public string MediaHeldReason { get; internal set; }
+
+        /// <summary>
         /// True when the reason was already shown this editor session: a build from an older StoryFlow Editor says so
         /// once a session. Summarize and ReconcileLines leave it out then.
         /// </summary>
@@ -132,13 +139,14 @@ namespace StoryFlow.Editor
 
         /// <summary>
         /// Every line of the reconcile for a window to show: why nothing was reconciled, unless it was shown already
-        /// this session, then what was moved, removed, kept, released and aliased.
+        /// this session, or why media were held, then what was moved, removed, kept, released and aliased.
         /// </summary>
         public List<string> ReconcileLines()
         {
             var lines = new List<string>();
             if (NotReconciledReason != null && !ReasonAlreadyShown)
                 lines.Add("Nothing was moved or removed. " + NotReconciledReason);
+            if (MediaHeldReason != null) lines.Add(MediaHeldReason);
             lines.AddRange(Moved);
             lines.AddRange(Removed);
             lines.AddRange(Kept);
