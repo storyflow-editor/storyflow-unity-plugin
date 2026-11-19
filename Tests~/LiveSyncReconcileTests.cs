@@ -2278,8 +2278,8 @@ namespace StoryFlow.Tests
                 var entry = FindEntry(project.OwnedEntries, "images/bg.png");
                 AssertTrue(entry != null && entry.Guid == imageGuid, "the record keeps the image");
                 AssertEqual(1, report.Removed.Count, "only the script is removed");
-                const string held =
-                    "Media were neither moved nor removed: this was a Data Only sync, which copies no media files.";
+                const string held = "Media were neither moved nor removed: the build was exported with Data Only " +
+                    "(Skip Assets), so it holds no media.";
                 AssertEqual(held, report.MediaHeldReason, "the report says why media were held");
                 AssertTrue(report.ReconcileLines().Contains(held), "the windows' lines say so");
                 AssertTrue(sync.Logs.Contains("[StoryFlow] " + held), "and the console");
@@ -2302,20 +2302,19 @@ namespace StoryFlow.Tests
 
                 AssertTrue(File.Exists(b), "media are held: the medium no longer used stays");
                 AssertTrue(FindEntry(project.OwnedEntries, "images/b.png") != null, "in the record");
-                string held = "Media were neither moved nor removed: the build lists images/a.png, but the file is " +
-                    "not in it, most likely because its source file is missing in StoryFlow Editor. Restore that " +
-                    "file or remove the reference to it in StoryFlow Editor, then sync again.";
+                string held = "Media were neither moved nor removed: images/a.png is listed in the build but isn't " +
+                    "in it, as happens when its file is missing from the StoryFlow Editor project. Fix that " +
+                    "reference in StoryFlow Editor, then sync again.";
                 AssertEqual(held, report.MediaHeldReason, "the report names the missing file");
                 AssertTrue(report.ReconcileLines().Contains(held) && sync.Logs.Contains("[StoryFlow] " + held),
                     "in the windows' lines and the console");
 
                 sync.Sync(new SyncBuild().Script("scripts/main.json", IdA).Medium("images/a.png", null)
                     .Medium("images/c.png", null), out report);
-                AssertTrue(report.MediaHeldReason != null && report.MediaHeldReason.StartsWith(
-                        "Media were neither moved nor removed: the build lists images/a.png and 1 more media file " +
-                        "that are not in it, most likely because their source files are missing in StoryFlow Editor. " +
-                        "Restore those files or remove the references to them", StringComparison.Ordinal),
-                    "two missing: the first named, and how many more: " + report.MediaHeldReason);
+                AssertEqual("Media were neither moved nor removed: images/a.png and 1 more media file are listed in " +
+                    "the build but aren't in it, as happens when their files are missing from the StoryFlow Editor " +
+                    "project. Fix those references in StoryFlow Editor, then sync again.", report.MediaHeldReason,
+                    "two missing: the first named, and how many more");
                 AssertTrue(File.Exists(b), "still held");
 
                 sync.Sync(new SyncBuild().Script("scripts/main.json", IdA).Medium("images/a.png", Bytes(1))
@@ -2364,9 +2363,9 @@ namespace StoryFlow.Tests
                     damaged.MissingSidecars.Add(sidecar);
                     project = sync.Sync(damaged, out var report);
 
-                    AssertEqual("The build is incomplete: " + sidecar + " is missing. Sync again once StoryFlow " +
-                        "Editor has finished exporting.", report.NotReconciledReason,
-                        sidecar + ": the reason names the missing file");
+                    // Every export writes both before project.json, so only a damaged build lacks one
+                    AssertEqual("The build is incomplete: " + sidecar + " is missing. Export it again from StoryFlow " +
+                        "Editor.", report.NotReconciledReason, sidecar + ": the reason names the missing file");
                     AssertTrue(File.Exists(SyncOutput + "/scripts/side.asset") &&
                         File.Exists(SyncOutput + "/characters/hero.asset") &&
                         File.Exists(SyncOutput + "/DataAssets/" + Sword + ".asset"),

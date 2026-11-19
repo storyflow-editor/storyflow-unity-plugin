@@ -329,23 +329,24 @@ namespace StoryFlow.Editor
         }
 
         /// <summary>
-        /// Why the sync moves and removes no media: a Data Only sync copies none, and a media file the build lists and
-        /// does not hold, whose source file is most likely missing in StoryFlow Editor, would read as unused. Names the
-        /// first such file and how many more. buildMediaHashes holds each media file the build holds.
+        /// Why the sync moves and removes no media: a Data Only build holds none, and a media file the build lists and
+        /// does not hold would read as unused. StoryFlow Editor lists a medium whose file is missing from its project,
+        /// so one broken reference holds every media move and removal: the sentence names the first such file and how
+        /// many more. buildMediaHashes holds each media file the build holds.
         /// </summary>
         private string MediaHeldSentence(Dictionary<string, string> buildMediaHashes)
         {
             const string held = "Media were neither moved nor removed: ";
-            if (_build.DataOnly) return held + "this was a Data Only sync, which copies no media files.";
+            if (_build.DataOnly)
+                return held + "the build was exported with Data Only (Skip Assets), so it holds no media.";
             var missing = _build.Media.FindAll(path => !buildMediaHashes.ContainsKey(path));
             int more = missing.Count - 1;
             return more == 0
-                ? held + $"the build lists {missing[0]}, but the file is not in it, most likely because its source " +
-                  "file is missing in StoryFlow Editor. Restore that file or remove the reference to it in StoryFlow " +
-                  "Editor, then sync again."
-                : held + $"the build lists {missing[0]} and {more} more media {(more == 1 ? "file" : "files")} that " +
-                  "are not in it, most likely because their source files are missing in StoryFlow Editor. Restore " +
-                  "those files or remove the references to them in StoryFlow Editor, then sync again.";
+                ? held + $"{missing[0]} is listed in the build but isn't in it, as happens when its file is missing " +
+                  "from the StoryFlow Editor project. Fix that reference in StoryFlow Editor, then sync again."
+                : held + $"{missing[0]} and {more} more media {(more == 1 ? "file" : "files")} are listed in the " +
+                  "build but aren't in it, as happens when their files are missing from the StoryFlow Editor " +
+                  "project. Fix those references in StoryFlow Editor, then sync again.";
         }
 
         /// <summary>

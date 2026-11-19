@@ -206,8 +206,8 @@ namespace StoryFlow.Editor
         {
             if (!File.Exists(path))
             {
-                throw new InvalidDataException($"The build is incomplete: {file} is missing. Sync again once " +
-                                               "StoryFlow Editor has finished exporting.");
+                throw new InvalidDataException(
+                    $"The build is incomplete: {file} is missing. Export it again from StoryFlow Editor.");
             }
             try
             {
