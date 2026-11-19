@@ -30,8 +30,10 @@ namespace StoryFlow.Editor
     /// script and every item of that kind, and only what nothing uses, found by one pass over the project's assets:
     /// through version control when Unity has a provider, else to the trash. While the editor plays, removals wait for
     /// the next sync. It prunes the folders that emptied, writes the record and the aliases onto the project asset and
-    /// logs the report. An asset it keeps goes back in the record pending, and the report says why. Nothing is moved or
-    /// removed past a read-only file without version control or an asset modification processor's refusal.
+    /// logs the report. An asset it keeps goes back in the record pending, and the report says why. A script deleted in
+    /// StoryFlow Editor that it keeps because something still uses it is marked removed, so starting it refuses; the
+    /// import clears the mark when the script comes back. Nothing is moved or removed past a read-only file without
+    /// version control or an asset modification processor's refusal.
     /// </summary>
     internal sealed class StoryFlowReconcile
     {
@@ -739,6 +741,8 @@ namespace StoryFlow.Editor
             var unclean = playing ? null : UncleanImport();
             var removed = new List<(Candidate Candidate, string Path)>();
             var removedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Scripts deleted in StoryFlow Editor that something still uses: kept and marked, so they never play
+            var stillUsedScripts = new List<string>();
             AssetDatabase.StartAssetEditing();
             try
             {
@@ -754,7 +758,12 @@ namespace StoryFlow.Editor
                     {
                         // What this sync removed already is no use
                         var stillUsing = users[listed].FindAll(user => !removedPaths.Contains(user));
-                        if (stillUsing.Count > 0) blocker = StillUse(stillUsing);
+                        if (stillUsing.Count > 0)
+                        {
+                            blocker = StillUse(stillUsing);
+                            if (candidate.Entry.Kind == StoryFlowOwnedKind.Script && !IsItemOfBuild(candidate.Entry))
+                                stillUsedScripts.Add(path);
+                        }
                     }
                     if (blocker == null) blocker = ReadOnlyRefusal(path);
                     if (blocker == null && !RemoveAsset(path)) blocker = RefusedRemoval;
@@ -771,6 +780,9 @@ namespace StoryFlow.Editor
             {
                 AssetDatabase.StopAssetEditing();
             }
+
+            // Written as the import writes an asset, once the scope has closed
+            foreach (string path in stillUsedScripts) StoryFlowImporter.MarkRemovedFromStoryFlowEditor(path, _report);
 
             // What is left once the scope has closed decides, not the call: Unity may finish a removal only then.
             foreach (var (candidate, path) in removed)

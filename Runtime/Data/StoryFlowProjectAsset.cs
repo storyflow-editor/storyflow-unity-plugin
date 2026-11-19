@@ -156,6 +156,9 @@ namespace StoryFlow.Data
         [NonSerialized] private Dictionary<string, string> _characterIdBridge;
         [NonSerialized] private Dictionary<string, Dictionary<string, string>> _languageStrings;
 
+        /// <summary>The old script paths that have warned this game run: each warns once a run.</summary>
+        private static readonly HashSet<string> WarnedOldPaths = new HashSet<string>(StringComparer.Ordinal);
+
         [Serializable]
         public class ResolvedAssetEntry
         {
@@ -256,6 +259,16 @@ namespace StoryFlow.Data
             _characterIdBridge = null;
             _languageStrings = null;
             _resolvedAssets = null;
+        }
+
+        /// <summary>
+        /// A game run starts with no old path warned. Unity calls this as play starts, with domain reload off too, when
+        /// statics would otherwise carry over from the last run.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetWarnedOldPaths()
+        {
+            WarnedOldPaths.Clear();
         }
 
         private void RebuildScripts()
@@ -447,9 +460,23 @@ namespace StoryFlow.Data
             return StartupScript;
         }
 
+        /// <summary>
+        /// The script at path, in the key form "scripts/main.json". When no script has the path, one a script had
+        /// before it moved or was renamed in StoryFlow Editor (<see cref="ScriptAliases"/>) finds that script, with a
+        /// warning naming both paths once a game run.
+        /// </summary>
         public StoryFlowScriptAsset GetScriptByPath(string path)
         {
-            return Scripts.TryGetValue(path, out var asset) ? asset : null;
+            if (Scripts.TryGetValue(path, out var asset)) return asset;
+
+            var moved = ScriptAliases.Find(alias => alias.From == path);
+            if (moved == null || !Scripts.TryGetValue(moved.To, out asset)) return null;
+            if (WarnedOldPaths.Add(path))
+            {
+                Debug.LogWarning($"[StoryFlow] Script \"{path}\" moved to \"{moved.To}\" in StoryFlow Editor. The " +
+                                 "old path still finds it, but update the reference to the new path.");
+            }
+            return asset;
         }
 
         public StoryFlowVariable GetGlobalVariable(string id)

@@ -203,7 +203,8 @@ namespace StoryFlow
 
         /// <summary>
         /// Starts dialogue using the assigned Script asset, or the project's startup script
-        /// if none is assigned.
+        /// if none is assigned. A Script whose asset was deleted since is reported as an
+        /// error instead.
         /// </summary>
         public void StartDialogue()
         {
@@ -211,6 +212,17 @@ namespace StoryFlow
             var script = Script;
             if (script == null)
             {
+                // A script asset assigned here and deleted since. Unity keeps such a reference as an object that says
+                // it is null but still has the id of the asset it named, while a field never assigned is null, or in
+                // the editor a stand-in with no id. GetHashCode is that id: the instance id on 2022.3, the entity id's
+                // hash on Unity 6, where GetInstanceID no longer compiles. The startup script in its place would play
+                // what nobody chose.
+                if (!ReferenceEquals(script, null) && script.GetHashCode() != 0)
+                {
+                    BroadcastError($"{HierarchyPath()} has no script assigned.");
+                    return;
+                }
+
                 var project = GetProject();
                 if (project == null)
                 {
@@ -231,7 +243,9 @@ namespace StoryFlow
         }
 
         /// <summary>
-        /// Starts dialogue using the specified script path.
+        /// Starts dialogue using the specified script path. A path the script had before it
+        /// moved or was renamed in StoryFlow Editor starts it too, with a warning
+        /// (StoryFlowProjectAsset.GetScriptByPath).
         /// </summary>
         public void StartDialogue(string scriptPath)
         {
@@ -274,6 +288,16 @@ namespace StoryFlow
 
         private void StartDialogueInternal(StoryFlowScriptAsset script)
         {
+            // Deleted in StoryFlow Editor, and kept by a sync only because something still uses it, so its content is
+            // out of date. Refused before anything else, so a dialogue already running goes on.
+            if (script.RemovedFromStoryFlowEditor)
+            {
+                BroadcastError($"The script {script.ScriptPath} was deleted in StoryFlow Editor, but " +
+                               $"{HierarchyPath()} still uses it. Choose another script or restore it in StoryFlow " +
+                               "Editor.");
+                return;
+            }
+
             var generation = ++dialogueLifecycleGeneration;
             // If a dialogue is already active, stop it first
             if (_isDialogueActive)
@@ -3328,6 +3352,17 @@ namespace StoryFlow
                    "(plugin 1.2.2+ sets it automatically on import), reference the project asset " +
                    "from a scene, or call StoryFlowManager.SetProject() before starting dialogue.";
 #endif
+        }
+
+        /// <summary>
+        /// Where this component is in its scene, as the Hierarchy window nests it: "Level/NPCs/Guard".
+        /// </summary>
+        private string HierarchyPath()
+        {
+            string path = name;
+            for (var parent = transform.parent; parent != null; parent = parent.parent)
+                path = parent.name + "/" + path;
+            return path;
         }
 
         /// <summary>

@@ -1127,6 +1127,9 @@ namespace StoryFlow.Editor
 
             scriptAsset.ScriptPath = scriptPath;
             scriptAsset.StartNodeId = scriptJson.Value<string>("startNode") ?? "0";
+            // Every script the build lists plays: one deleted in StoryFlow Editor and kept with the removed mark takes
+            // its asset back, unmarked, once it is restored there
+            scriptAsset.SetRemovedFromStoryFlowEditor(false);
 
             // Parse nodes
             JObject nodesObj = scriptJson.Value<JObject>("nodes");
@@ -1188,6 +1191,28 @@ namespace StoryFlow.Editor
                 report);
 
             return scriptAsset;
+        }
+
+        /// <summary>
+        /// Marks the script asset at assetPath as removed from StoryFlow Editor: its script was deleted there, but
+        /// something in the project still uses the asset, so the sync kept it. Starting it now refuses instead of
+        /// playing its old content. Written as every imported asset is (CommitAsset): checked out under version
+        /// control, refused when read-only and skipped once the asset holds the mark. ImportScript clears the mark when
+        /// the script comes back.
+        /// </summary>
+        internal static void MarkRemovedFromStoryFlowEditor(string assetPath, StoryFlowImportReport report)
+        {
+            var scriptAsset = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(assetPath);
+            if (scriptAsset == null) return;
+
+            scriptAsset.SetRemovedFromStoryFlowEditor(true);
+            CommitAsset(
+                scriptAsset, assetPath,
+                scriptAsset.ImportedSourceHash,
+                CertifyRemovedScript(scriptAsset),
+                false,
+                hash => scriptAsset.ImportedSourceHash = hash,
+                report);
         }
 
         // ================================================================
@@ -2674,6 +2699,17 @@ namespace StoryFlow.Editor
             AppendResolvedAssets(sb, asset.ResolvedAssetEntries);
             sb.Append(ParseSchemaToken());
             return ComputeTextHash(sb.ToString());
+        }
+
+        /// <summary>
+        /// The certified payload for a script asset kept with the removed mark: the mark and the script's path. The
+        /// JSON it was built from has left the build, so there is nothing else to certify. It never equals an imported
+        /// script's payload, which starts with that JSON, so neither the write that sets the mark nor the one that
+        /// clears it is skipped as unchanged.
+        /// </summary>
+        private static string CertifyRemovedScript(StoryFlowScriptAsset asset)
+        {
+            return ComputeTextHash("#removedFromStoryFlowEditor=" + asset.ScriptPath + ParseSchemaToken());
         }
 
         /// <summary>

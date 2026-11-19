@@ -88,6 +88,15 @@ namespace StoryFlow.Tests
             Run(nameof(RemovedScriptTakesItsMediumAlong), RemovedScriptTakesItsMediumAlong);
             Run(nameof(EmptiedFoldersArePruned), EmptiedFoldersArePruned);
             Run(nameof(TrailingSlashNamesTheSameOutputFolder), TrailingSlashNamesTheSameOutputFolder);
+
+            Run(nameof(RemovedScriptRefusesToStart), RemovedScriptRefusesToStart);
+            Run(nameof(RestoredScriptClearsMark), RestoredScriptClearsMark);
+            Run(nameof(MissingScriptLogsInsteadOfStartup), MissingScriptLogsInsteadOfStartup);
+            Run(nameof(OldPathStartsMovedScript), OldPathStartsMovedScript);
+            Run(nameof(RealScriptWinsOverAnAlias), RealScriptWinsOverAnAlias);
+            Run(nameof(SaveWithOldCharacterKeyLoads), SaveWithOldCharacterKeyLoads);
+            Run(nameof(SaveWithOldAndNewKeyLoadsTheNewOne), SaveWithOldAndNewKeyLoadsTheNewOne);
+            Run(nameof(SavedKeysMovingToOneCharacterStayPut), SavedKeysMovingToOneCharacterStayPut);
         }
 
         // Fixture builds in the shapes StoryFlow Editor exports, with single quotes for readability: ReadBuild writes
@@ -2624,6 +2633,520 @@ namespace StoryFlow.Tests
             }
         }
 
+        // ---- At run time ----
+        //
+        // What a game makes of what the syncs left. A script deleted in StoryFlow Editor that something still uses is
+        // kept with a mark that makes starting it refuse, and the sync that brings it back clears the mark. A component
+        // whose script asset is gone says so instead of playing the startup script. An old script path, and a character
+        // key a save holds from before a move, still find the item that moved, through the aliases on the project
+        // asset. Each test syncs as above, then plays the project through StoryFlowManager and StoryFlowComponent.
+
+        /// <summary>Where the component a test starts its dialogues on is in its scene.</summary>
+        private const string Guard = "Level/NPCs/Guard";
+
+        // Two characters that swap keys.
+        private const string CharacterA = "da_chara0003";
+        private const string CharacterB = "da_charb0004";
+
+        private static void RemovedScriptRefusesToStart()
+        {
+            using (var sync = new SyncFixture())
+            {
+                EditorStubs.VersionControlActive = true;
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA, line: "main")
+                    .Script("scripts/side.json", IdB, line: "side").Script("scripts/c.json", IdC)
+                    .Script("scripts/d.json", IdD));
+                string side = SyncOutput + "/scripts/side.asset";
+                string c = SyncOutput + "/scripts/c.asset";
+                string d = SyncOutput + "/scripts/d.asset";
+                var script = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(side);
+                string certified = script.ImportedSourceHash;
+                sync.UserSceneUses(side);
+                // c, which nothing uses, stays only because its removal is refused
+                EditorStubs.RefusedDeletes.Add(c);
+                // d moves, but its asset can't follow: the scene holds the copy left behind
+                EditorStubs.RefusedMoves.Add(d);
+                sync.UserSceneUses(d);
+                EditorStubs.Calls.Clear();
+
+                var deleted = new SyncBuild().Script("scripts/main.json", IdA, line: "main").Script("act1/d.json", IdD);
+                var project = sync.Sync(deleted, out var report);
+
+                AssertTrue(script.RemovedFromStoryFlowEditor, "a deleted script something still uses is kept marked");
+                AssertTrue(!AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(c).RemovedFromStoryFlowEditor,
+                    "one kept for another reason is not");
+                var copy = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(d);
+                AssertTrue(copy != null && !copy.RemovedFromStoryFlowEditor,
+                    "nor is a used copy of a script the build still has, which was not deleted");
+                AssertTrue(!project.GetScriptByPath("scripts/main.json").RemovedFromStoryFlowEditor,
+                    "nor a current one");
+                int checkout = EditorStubs.Calls.IndexOf("MakeEditable:" + side);
+                int write = EditorStubs.Calls.IndexOf("SaveAssetIfDirty:" + side);
+                AssertTrue(checkout >= 0 && checkout < write,
+                    "the mark is written as the import writes an asset, checked out first");
+                AssertTrue(script.ImportedSourceHash.Length > 0 && script.ImportedSourceHash != certified,
+                    "and certified, though nothing else about the asset changed");
+                AssertTrue(!report.HasFailures, "with no failure: " + string.Join("|", report.Failures));
+
+                string refusal = "The script scripts/side.json was deleted in StoryFlow Editor, but " + Guard +
+                    " still uses it. Choose another script or restore it in StoryFlow Editor.";
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    var errors = new List<string>();
+                    component.OnError += errors.Add;
+                    bool started = false;
+                    component.OnDialogueStarted += () => started = true;
+
+                    component.Script = script;
+                    component.StartDialogue();
+                    AssertEqual(refusal, string.Join("|", errors),
+                        "starting it refuses, naming the script and its holder");
+                    AssertTrue(sync.Errors.Contains("[StoryFlow] " + refusal), "as a console error");
+                    AssertTrue(!started && !component.IsDialogueActive(), "and nothing plays");
+
+                    component.StartDialogue(script);
+                    AssertEqual(refusal + "|" + refusal, string.Join("|", errors), "so does starting it by reference");
+                    AssertTrue(!started && !component.IsDialogueActive(), "and still nothing plays");
+
+                    component.StartDialogue("scripts/main.json");
+                    component.StartDialogue(script);
+                    AssertEqual(3, errors.Count, "refused while another dialogue runs");
+                    AssertTrue(component.IsDialogueActive() && component.GetCurrentDialogue()?.Text == "main",
+                        "which goes on");
+                    component.StopDialogue();
+                }
+                finally
+                {
+                    ClearManager();
+                }
+
+                // Still used at the next sync of the same build, which finds the mark already there
+                EditorStubs.Calls.Clear();
+                sync.Sync(deleted);
+                AssertTrue(script.RemovedFromStoryFlowEditor, "it stays marked");
+                AssertEqual(0, EditorStubs.CountCalls("SaveAssetIfDirty:" + side), "with nothing to write");
+            }
+        }
+
+        private static void RestoredScriptClearsMark()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var whole = new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA, line: "main")
+                    .Script("scripts/side.json", IdB, line: "side");
+                sync.Sync(whole);
+                string side = SyncOutput + "/scripts/side.asset";
+                var script = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(side);
+                string guid = AssetDatabase.AssetPathToGUID(side);
+                sync.UserSceneUses(side);
+                sync.Sync(new SyncBuild().Script("scripts/main.json", IdA, line: "main"));
+                AssertTrue(script.RemovedFromStoryFlowEditor,
+                    "deleted in StoryFlow Editor, the used script is kept marked");
+                EditorStubs.Calls.Clear();
+
+                // Restored in StoryFlow Editor at its path, which gives it its id back
+                whole.Modified = NextExport;
+                var project = sync.Sync(whole, out var report);
+
+                AssertTrue(!script.RemovedFromStoryFlowEditor, "the sync that brings its id back clears the mark");
+                AssertTrue(ReferenceEquals(script, project.GetScriptByPath("scripts/side.json")),
+                    "and the script takes its kept asset back");
+                AssertEqual(guid, AssetDatabase.AssetPathToGUID(side), "under its GUID, which the scene holds");
+                AssertEqual(0, EditorStubs.CountCalls("CreateAsset:" + side), "the import makes no new one");
+                AssertEqual(1, EditorStubs.CountCalls("SaveAssetIfDirty:" + side),
+                    "and writes it, though the script's text is what it was before it was deleted");
+                var entry = FindEntry(project.OwnedEntries, IdB);
+                AssertTrue(entry != null && !entry.Pending && entry.Guid == guid,
+                    "the record carries it on, no longer pending");
+                AssertEqual(0, report.Kept.Count + report.Removed.Count, "nothing is kept or removed");
+
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    component.Script = script;
+                    component.StartDialogue();
+                    AssertEqual("side", component.GetCurrentDialogue()?.Text, "the scene's component plays it again");
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
+        private static void MissingScriptLogsInsteadOfStartup()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA, line: "main")
+                    .Script("scripts/side.json", IdB, line: "side"));
+                var side = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(SyncOutput + "/scripts/side.asset");
+                // Deleted in StoryFlow Editor while the scene holding it was not saved, so the sync saw no use of it
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA, line: "main"));
+                AssertTrue(side == null && !ReferenceEquals(side, null),
+                    "its asset is gone, and a reference to it says it is null");
+
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    var errors = new List<string>();
+                    component.OnError += errors.Add;
+                    component.Script = side;
+                    component.StartDialogue();
+                    string missing = Guard + " has no script assigned.";
+                    AssertEqual(missing, string.Join("|", errors), "a component whose script asset is gone says so");
+                    AssertTrue(sync.Errors.Contains("[StoryFlow] " + missing), "as a console error");
+                    AssertTrue(!component.IsDialogueActive(), "rather than play the startup script");
+
+                    // A field left empty still means the startup script, as before
+                    var narrator = Holder("Level/Narrator");
+                    narrator.StartDialogue();
+                    AssertEqual("main", narrator.GetCurrentDialogue()?.Text,
+                        "a component with no script plays the startup script");
+                    narrator.StopDialogue();
+
+                    // So does the stand-in the editor keeps in a field never assigned, which says it is null too
+                    var unassigned = ScriptableObject.CreateInstance<StoryFlowScriptAsset>();
+                    unassigned.GoneForTests(unassignedField: true);
+                    narrator.Script = unassigned;
+                    narrator.StartDialogue();
+                    AssertEqual("main", narrator.GetCurrentDialogue()?.Text,
+                        "and so does one the editor left unassigned");
+                    narrator.StopDialogue();
+                    AssertEqual(1, sync.Errors.FindAll(line => line.EndsWith(" has no script assigned.",
+                        StringComparison.Ordinal)).Count, "only the gone one is reported");
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
+        private static void OldPathStartsMovedScript()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA, line: "main")
+                    .Script("scripts/intro.json", IdB, line: "intro"));
+                // intro moves to act1, while legacy's Run Script still names its old path, as a game's own code may
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA, line: "main")
+                    .Script("act1/intro.json", IdB, line: "intro")
+                    .Script("scripts/legacy.json", IdC, runs: "scripts/intro.json"));
+                AssertEqual("act1/intro.json", AliasTo(project.ScriptAliases, "scripts/intro.json"),
+                    "the sync left an alias from intro's old path");
+                string moved = "[StoryFlow] Script \"scripts/intro.json\" moved to \"act1/intro.json\" in StoryFlow " +
+                    "Editor. The old path still finds it, but update the reference to the new path.";
+                int Warned() => sync.Warnings.FindAll(line => line == moved).Count;
+
+                StartPlaying();
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    var errors = new List<string>();
+                    component.OnError += errors.Add;
+                    component.StartDialogue("scripts/intro.json");
+                    AssertEqual("intro", component.GetCurrentDialogue()?.Text, "the old path starts the moved script");
+                    AssertEqual(1, Warned(), "with a warning naming both paths");
+                    component.StopDialogue();
+
+                    // The same old path again, from another component, the manager and a Run Script: the run has warned
+                    var narrator = Holder("Level/Narrator");
+                    narrator.StartDialogue("scripts/intro.json");
+                    AssertEqual("intro", narrator.GetCurrentDialogue()?.Text,
+                        "another component starts it the same way");
+                    narrator.StopDialogue();
+                    AssertTrue(ReferenceEquals(project.GetScriptByPath("act1/intro.json"),
+                            StoryFlowManager.Instance.GetScript("scripts/intro.json")),
+                        "the manager finds it by the old path");
+                    component.StartDialogue("scripts/legacy.json");
+                    AssertEqual("intro", component.GetCurrentDialogue()?.Text,
+                        "a Run Script naming the old path reaches it");
+                    component.StopDialogue();
+                    AssertEqual(1, Warned(), "one warning a game run, not one a lookup");
+                    AssertEqual(0, errors.Count, "and no error: " + string.Join("|", errors));
+
+                    AssertTrue(ReferenceEquals(null, project.GetScriptByPath("Scripts/Intro.json")),
+                        "an old path is matched as a script's own path is, case included");
+                    var listed = StoryFlowManager.Instance.GetAllScriptPaths();
+                    listed.Sort(StringComparer.Ordinal);
+                    AssertEqual("act1/intro.json|scripts/legacy.json|scripts/main.json", string.Join("|", listed),
+                        "the scripts listed are only the current ones");
+
+                    // The next game run, which Unity starts by resetting what a run keeps, with domain reload off too
+                    StartPlaying();
+                    component.StartDialogue("scripts/intro.json");
+                    component.StopDialogue();
+                    AssertEqual(2, Warned(), "the next run warns again");
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
+        private static void RealScriptWinsOverAnAlias()
+        {
+            // A swap leaves an alias each way while both paths hold scripts, and an alias can lead to a script that is
+            // gone since
+            var project = ScriptableObject.CreateInstance<StoryFlowProjectAsset>();
+            var a = ScriptableObject.CreateInstance<StoryFlowScriptAsset>();
+            var b = ScriptableObject.CreateInstance<StoryFlowScriptAsset>();
+            project.SetScriptReferences(new List<StoryFlowProjectAsset.ScriptReference>
+            {
+                new StoryFlowProjectAsset.ScriptReference { Path = "scripts/a.json", Asset = a },
+                new StoryFlowProjectAsset.ScriptReference { Path = "scripts/b.json", Asset = b }
+            });
+            project.ScriptAliases.Add(Alias("scripts/a.json", "scripts/b.json"));
+            project.ScriptAliases.Add(Alias("scripts/b.json", "scripts/a.json"));
+            project.ScriptAliases.Add(Alias("scripts/gone.json", "scripts/nowhere.json"));
+            var warnings = new List<string>();
+            Debug.OnWarning += message => warnings.Add(message?.ToString());
+            try
+            {
+                StartPlaying();
+                AssertTrue(ReferenceEquals(a, project.GetScriptByPath("scripts/a.json")),
+                    "a path a script has finds that script, not the one its alias leads to");
+                AssertTrue(ReferenceEquals(b, project.GetScriptByPath("scripts/b.json")), "the other way too");
+                AssertTrue(ReferenceEquals(null, project.GetScriptByPath("scripts/gone.json")),
+                    "an alias to a script no longer there finds nothing");
+                AssertEqual(0, warnings.Count, "and none of them warns");
+            }
+            finally
+            {
+                Debug.ClearHandlers();
+            }
+        }
+
+        private static void SaveWithOldCharacterKeyLoads()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA)
+                    .Character(Hero, "characters/hero.sfc", coins: 7)
+                    .Character(Villain, "characters/villain.sfc", coins: 1));
+                string save;
+                SetManagerProject(project);
+                try
+                {
+                    // A player saves before the hero moves, once the story wrote its Coins, its name and its image
+                    var manager = StoryFlowManager.Instance;
+                    manager.SetCharacterVariableById(Hero, "Coins", StoryFlowVariant.Int(21));
+                    manager.SetCharacterVariableById(Villain, "Coins", StoryFlowVariant.Int(3));
+                    var hero = manager.GetCharacterById(Hero, out _);
+                    hero.Name = "Saved Hero";
+                    hero.NameKey = null;
+                    hero.ImageAssetKey = "saved_image";
+                    save = manager.ExportState();
+                }
+                finally
+                {
+                    ClearManager();
+                }
+
+                project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Character(Hero, "characters/heroes/hero.sfc", coins: 7)
+                    .Character(Villain, "characters/villain.sfc", coins: 1));
+                AssertEqual("characters/heroes/hero.sfc", AliasTo(project.CharacterAliases, "characters/hero.sfc"),
+                    "the sync left an alias from the hero's old key");
+
+                SetManagerProject(project);
+                try
+                {
+                    var manager = StoryFlowManager.Instance;
+                    int warnings = sync.Warnings.Count;
+                    AssertTrue(manager.ImportState(save), "the save loads");
+                    var hero = manager.GetCharacterById(Hero, out _);
+                    AssertEqual(21, Coins(manager, Hero), "the hero's saved Coins load at its new key");
+                    AssertEqual("Saved Hero", hero?.Name, "so does its saved name");
+                    AssertEqual("saved_image", hero?.ImageAssetKey, "and its saved image");
+                    AssertEqual(3, Coins(manager, Villain), "the villain, which did not move, loads at its own key");
+                    AssertTrue(!manager.GetCharacterPaths().Contains("characters/hero.sfc"),
+                        "nothing loads at the old key");
+                    string put = "[StoryFlow] Save load put character \"characters/hero.sfc\" at " +
+                        "\"characters/heroes/hero.sfc\", where it moved in StoryFlow Editor.";
+                    AssertEqual(1, sync.Logs.FindAll(line => line == put).Count, "the log names both keys");
+                    AssertEqual(warnings, sync.Warnings.Count,
+                        "as a log line, not a warning: a save has nothing to update");
+
+                    var keys = new List<string>();
+                    foreach (var property in ((JObject)JObject.Parse(manager.ExportState())["characters"]).Properties())
+                        keys.Add(property.Name);
+                    keys.Sort(StringComparer.Ordinal);
+                    AssertEqual("characters/heroes/hero.sfc|characters/villain.sfc", string.Join("|", keys),
+                        "the next save writes the hero under its new key, in the same format");
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
+        private static void SaveWithOldAndNewKeyLoadsTheNewOne()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Character(Hero, "characters/heroes/hero.sfc", coins: 7)
+                    .Character(CharacterA, "characters/a.sfc", coins: 1)
+                    .Character(CharacterB, "characters/b.sfc", coins: 2));
+                // The hero moved from characters/hero.sfc, and a and b swapped keys, which leaves an alias each way
+                project.CharacterAliases.Add(Alias("characters/hero.sfc", "characters/heroes/hero.sfc"));
+                project.CharacterAliases.Add(Alias("characters/a.sfc", "characters/b.sfc"));
+                project.CharacterAliases.Add(Alias("characters/b.sfc", "characters/a.sfc"));
+
+                SetManagerProject(project);
+                try
+                {
+                    var manager = StoryFlowManager.Instance;
+                    var saves = new[]
+                    {
+                        SaveHolding(manager, ("characters/hero.sfc", 21), ("characters/heroes/hero.sfc", 30),
+                            ("characters/a.sfc", 11), ("characters/b.sfc", 12)),
+                        SaveHolding(manager, ("characters/b.sfc", 12), ("characters/a.sfc", 11),
+                            ("characters/heroes/hero.sfc", 30), ("characters/hero.sfc", 21))
+                    };
+                    foreach (string save in saves)
+                    {
+                        manager.ResetRuntimeCharacters();
+                        AssertTrue(manager.ImportState(save), "the save loads");
+                        AssertEqual(30, Coins(manager, Hero),
+                            "a save holding an old key and its new one loads the new one's entry, in either order");
+                        AssertEqual(11, Coins(manager, CharacterA), "a saved key a character has loads at that key");
+                        AssertEqual(12, Coins(manager, CharacterB), "so does its swap partner's");
+                    }
+
+                    // Also when the save does not hold the key its alias leads to: a real character always wins
+                    manager.ResetRuntimeCharacters();
+                    AssertTrue(manager.ImportState(SaveHolding(manager, ("characters/a.sfc", 11))),
+                        "a save holding a alone loads");
+                    AssertEqual(11, Coins(manager, CharacterA), "at a, the key a character has");
+                    AssertEqual(2, Coins(manager, CharacterB), "not at b, where its alias leads");
+                    AssertEqual(0, sync.Logs.FindAll(line => line.StartsWith("[StoryFlow] Save load put character",
+                        StringComparison.Ordinal)).Count, "no saved character moves");
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
+        private static void SavedKeysMovingToOneCharacterStayPut()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Character(Hero, "characters/c.sfc", coins: 7));
+                // The hero moved from a to b, then to c: the aliases collapse, so a and b both lead to c
+                project.CharacterAliases.Add(Alias("characters/a.sfc", "characters/c.sfc"));
+                project.CharacterAliases.Add(Alias("characters/b.sfc", "characters/c.sfc"));
+
+                SetManagerProject(project);
+                try
+                {
+                    var manager = StoryFlowManager.Instance;
+                    var saves = new[]
+                    {
+                        SaveHolding(manager, ("characters/a.sfc", 5), ("characters/b.sfc", 6)),
+                        SaveHolding(manager, ("characters/b.sfc", 6), ("characters/a.sfc", 5))
+                    };
+                    foreach (string save in saves)
+                    {
+                        manager.ResetRuntimeCharacters();
+                        AssertTrue(manager.ImportState(save), "the save loads");
+                        AssertEqual(7, Coins(manager, Hero),
+                            "two saved keys that lead to one character each stay at their own key, in either order");
+                    }
+                    AssertEqual(0, sync.Logs.FindAll(line => line.StartsWith("[StoryFlow] Save load put character",
+                        StringComparison.Ordinal)).Count, "so neither moves");
+
+                    manager.ResetRuntimeCharacters();
+                    AssertTrue(manager.ImportState(SaveHolding(manager, ("characters/b.sfc", 6))),
+                        "a save holding one of them loads");
+                    AssertEqual(6, Coins(manager, Hero), "and that one moves to where it leads");
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
+        // ---- Run-time helpers ----
+
+        /// <summary>
+        /// A component on a GameObject at path in its scene's hierarchy: "Level/NPCs/Guard" is a Guard under NPCs under
+        /// Level. It shows no built-in UI.
+        /// </summary>
+        private static StoryFlowComponent Holder(string path)
+        {
+            string[] names = path.Split('/');
+            Transform parent = null;
+            for (int index = 0; index < names.Length - 1; index++)
+                parent = new Transform { name = names[index], parent = parent };
+            var component = new StoryFlowComponent
+            {
+                name = names[names.Length - 1], UIStyle = BuiltInUIStyle.None, TraceEnabled = false
+            };
+            component.transform.parent = parent;
+            return component;
+        }
+
+        /// <summary>
+        /// Starts a game run as Unity does, by calling the SubsystemRegistration methods that reset what a run keeps,
+        /// with domain reload off too: the project asset's, which keep the old script paths that warned.
+        /// </summary>
+        private static void StartPlaying()
+        {
+            foreach (var method in typeof(StoryFlowProjectAsset).GetMethods(
+                         BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                var attribute = method.GetCustomAttribute<RuntimeInitializeOnLoadMethodAttribute>();
+                if (attribute != null && attribute.loadType == RuntimeInitializeLoadType.SubsystemRegistration)
+                    method.Invoke(null, null);
+            }
+        }
+
+        /// <summary>
+        /// The Coins of the character with this id, as the manager holds them now, or -1 when it has none.
+        /// </summary>
+        private static int Coins(StoryFlowManager manager, string characterId)
+        {
+            return manager.GetCharacterVariableById(characterId, "Coins")?.GetInt() ?? -1;
+        }
+
+        /// <summary>
+        /// A save in the manager's own format holding one character for each key, in this order, each a copy of a
+        /// character the manager has with the Coins given: a save from before characters moved, put together by hand.
+        /// </summary>
+        private static string SaveHolding(StoryFlowManager manager, params (string Key, int Coins)[] characters)
+        {
+            var save = JObject.Parse(manager.ExportState());
+            JObject template = null;
+            foreach (var property in ((JObject)save["characters"]).Properties())
+            {
+                template = (JObject)property.Value;
+                break;
+            }
+            var entries = new JObject();
+            foreach (var (key, coins) in characters)
+            {
+                var entry = (JObject)template.DeepClone();
+                entry["variables"]["Coins"]["value"] = coins;
+                entries[key] = entry;
+            }
+            save["characters"] = entries;
+            return save.ToString();
+        }
+
         // ---- Sync helpers ----
 
         /// <summary>A small media file, its bytes set by seed.</summary>
@@ -2654,11 +3177,23 @@ namespace StoryFlow.Tests
 
             public readonly List<(string Path, string Id)> Scripts = new List<(string Path, string Id)>();
 
+            /// <summary>
+            /// What a script's start leads to, by its path: a line it shows or a script it runs, so a test can tell
+            /// which script plays. A script with neither has a start node that leads nowhere.
+            /// </summary>
+            public readonly Dictionary<string, (string Line, string Runs)> Starts =
+                new Dictionary<string, (string Line, string Runs)>();
+
             /// <summary>Listed scripts the build has no file for yet.</summary>
             public readonly HashSet<string> MissingScripts = new HashSet<string>();
 
             /// <summary>Characters character-index.json lists, by id, with their record keys.</summary>
             public readonly List<(string Id, string Key)> Characters = new List<(string Id, string Key)>();
+
+            /// <summary>
+            /// The Coins each character starts with, by record key. A character not here has no variables.
+            /// </summary>
+            public readonly Dictionary<string, int> CharacterCoins = new Dictionary<string, int>();
 
             /// <summary>Record keys characters.json lists and character-index.json does not.</summary>
             public readonly List<string> UnindexedCharacters = new List<string>();
@@ -2677,15 +3212,20 @@ namespace StoryFlow.Tests
             /// </summary>
             public readonly Dictionary<string, string> ScriptMedia = new Dictionary<string, string>();
 
-            public SyncBuild Script(string path, string id)
+            /// <summary>
+            /// A script whose start leads to a line showing line, or to a Run Script of the path runs.
+            /// </summary>
+            public SyncBuild Script(string path, string id, string line = null, string runs = null)
             {
                 Scripts.Add((path, id));
+                if (line != null || runs != null) Starts[path] = (line, runs);
                 return this;
             }
 
-            public SyncBuild Character(string id, string key)
+            public SyncBuild Character(string id, string key, int? coins = null)
             {
                 Characters.Add((id, key));
+                if (coins != null) CharacterCoins[key] = coins.Value;
                 return this;
             }
 
@@ -2745,8 +3285,9 @@ namespace StoryFlow.Tests
                     if (MissingScripts.Contains(path)) continue;
                     var used = new List<string>();
                     if (ScriptMedia.TryGetValue(path, out string medium)) used.Add(medium);
-                    // Each script's start node names its id, so a test can tell whose data an asset holds.
-                    Write(folder, path, new JObject
+                    // Each script's start node names its id, so a test can tell whose data an asset holds. One that
+                    // leads somewhere is node 0, as StoryFlow Editor exports it.
+                    var script = new JObject
                     {
                         ["id"] = id,
                         ["startNode"] = "n-" + id,
@@ -2756,14 +3297,44 @@ namespace StoryFlow.Tests
                         ["strings"] = new JObject(),
                         ["assets"] = Registry(used),
                         ["flows"] = new JArray()
-                    }.ToString());
+                    };
+                    if (Starts.TryGetValue(path, out var start))
+                    {
+                        script["startNode"] = "0";
+                        script["nodes"] = new JObject
+                        {
+                            ["0"] = new JObject { ["type"] = "start", ["id"] = "0" },
+                            ["next"] = start.Line != null
+                                ? new JObject { ["type"] = "dialogue", ["id"] = "next", ["text"] = "line" }
+                                : new JObject { ["type"] = "runScript", ["id"] = "next", ["script"] = start.Runs }
+                        };
+                        if (start.Line != null)
+                            script["strings"] = new JObject { ["en"] = new JObject { ["line"] = start.Line } };
+                        script["connections"] = new JArray
+                        {
+                            new JObject
+                            {
+                                ["id"] = "start", ["source"] = "0", ["target"] = "next", ["sourceHandle"] = "source-0-",
+                                ["targetHandle"] = "target-next-"
+                            }
+                        };
+                    }
+                    Write(folder, path, script.ToString());
                 }
 
                 var characters = new JObject();
                 var index = new JObject();
                 foreach (var (id, key) in Characters)
                 {
-                    characters[key] = new JObject { ["name"] = key, ["variables"] = new JObject() };
+                    var variables = new JObject();
+                    if (CharacterCoins.TryGetValue(key, out int coins))
+                    {
+                        variables["var_coins"] = new JObject
+                        {
+                            ["id"] = "var_coins", ["name"] = "Coins", ["type"] = "integer", ["value"] = coins
+                        };
+                    }
+                    characters[key] = new JObject { ["name"] = key, ["variables"] = variables };
                     index[id] = key;
                 }
                 foreach (string key in UnindexedCharacters)

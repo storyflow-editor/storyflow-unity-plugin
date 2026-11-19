@@ -927,7 +927,9 @@ namespace StoryFlow
         }
 
         /// <summary>
-        /// Gets a script asset by its path from the current project.
+        /// Gets a script asset by its path from the current project, or by a path it had
+        /// before it moved or was renamed in StoryFlow Editor, with a warning
+        /// (StoryFlowProjectAsset.GetScriptByPath).
         /// Returns null if the project is not set or the path is not found.
         /// </summary>
         public StoryFlowScriptAsset GetScript(string path)
@@ -1002,7 +1004,9 @@ namespace StoryFlow
         /// <summary>
         /// Commits a parsed snapshot onto live state. Only values are taken; Type, KeyType,
         /// ValueType and enum value lists stay as the project asset declared them. Character
-        /// name and image are values too, since SetCharacterVar mutates both mid-story.
+        /// name and image are values too, since SetCharacterVar mutates both mid-story. A
+        /// character saved under a key it had before it moved in StoryFlow Editor loads at
+        /// its key now (<see cref="MovedCharacterKeys"/>).
         /// </summary>
         private void ApplySnapshot(StoryFlowStateSnapshot snapshot)
         {
@@ -1014,9 +1018,12 @@ namespace StoryFlow
                 }
             }
 
+            var movedKeys = MovedCharacterKeys(snapshot);
+            string LoadedKey(string savedKey) => movedKeys.TryGetValue(savedKey, out var key) ? key : savedKey;
+
             foreach (var nameEntry in snapshot.CharacterNames)
             {
-                if (RuntimeCharacters.TryGetValue(nameEntry.Key, out var characterData))
+                if (RuntimeCharacters.TryGetValue(LoadedKey(nameEntry.Key), out var characterData))
                 {
                     characterData.Name = nameEntry.Value;
                     // Old saves carried only the resolved name. It is ambiguous whether
@@ -1029,7 +1036,7 @@ namespace StoryFlow
 
             foreach (var imageEntry in snapshot.CharacterImages)
             {
-                if (RuntimeCharacters.TryGetValue(imageEntry.Key, out var characterData))
+                if (RuntimeCharacters.TryGetValue(LoadedKey(imageEntry.Key), out var characterData))
                 {
                     // Only the asset key is restored. The Sprite re-resolves from it on the
                     // next dialogue render, exactly as after a SetCharacterVar Image.
@@ -1039,7 +1046,7 @@ namespace StoryFlow
 
             foreach (var charEntry in snapshot.CharacterValues)
             {
-                if (!RuntimeCharacters.TryGetValue(charEntry.Key, out var characterData)) { continue; }
+                if (!RuntimeCharacters.TryGetValue(LoadedKey(charEntry.Key), out var characterData)) { continue; }
 
                 foreach (var varEntry in charEntry.Value)
                 {
@@ -1061,6 +1068,49 @@ namespace StoryFlow
             }
 
             ApplyDataAssetValues(snapshot.DataAssetValues);
+        }
+
+        /// <summary>
+        /// The key each character saved under an old key loads at: the key it moved or was renamed to in StoryFlow
+        /// Editor since the save (the project's CharacterAliases). A saved key a character has stays, so a real
+        /// character always wins. So does an old key whose new key the save holds as well, whose own entry loads there.
+        /// When more than one saved key leads to the same character, each stays at its own key, so what loads never
+        /// depends on the save's order. A key that stays where no character is loads nothing, as before. The save
+        /// needs no update: its next write is under the new key.
+        /// </summary>
+        private Dictionary<string, string> MovedCharacterKeys(StoryFlowStateSnapshot snapshot)
+        {
+            var moved = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (Project == null || Project.CharacterAliases.Count == 0) return moved;
+
+            // Every saved key, in one order whatever the save's
+            var saved = new SortedSet<string>(snapshot.CharacterNames.Keys, StringComparer.Ordinal);
+            saved.UnionWith(snapshot.CharacterImages.Keys);
+            saved.UnionWith(snapshot.CharacterValues.Keys);
+
+            var arrivals = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (string key in saved)
+            {
+                if (RuntimeCharacters.ContainsKey(key)) continue;
+                var alias = Project.CharacterAliases.Find(item => item.From == key);
+                if (alias == null || !RuntimeCharacters.ContainsKey(alias.To) || saved.Contains(alias.To)) continue;
+                moved[key] = alias.To;
+                arrivals.TryGetValue(alias.To, out int count);
+                arrivals[alias.To] = count + 1;
+            }
+
+            foreach (string key in saved)
+            {
+                if (!moved.TryGetValue(key, out string to)) continue;
+                if (arrivals[to] > 1)
+                {
+                    moved.Remove(key);
+                    continue;
+                }
+                Debug.Log($"[StoryFlow] Save load put character \"{key}\" at \"{to}\", where it moved in StoryFlow " +
+                          "Editor.");
+            }
+            return moved;
         }
 
         /// <summary>

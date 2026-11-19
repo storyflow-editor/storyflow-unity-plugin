@@ -19,6 +19,9 @@ namespace StoryFlow.Data
         /// </summary>
         [HideInInspector] public string ImportedSourceHash;
 
+        // Set by a sync, never in the inspector: see RemovedFromStoryFlowEditor.
+        [SerializeField, HideInInspector] private bool removedFromStoryFlowEditor;
+
         [SerializeField] private List<SerializedNode> serializedNodes = new();
         [SerializeField] private List<StoryFlowConnection> connections = new();
         [SerializeField] private List<SerializedVariable> serializedVariables = new();
@@ -114,6 +117,13 @@ namespace StoryFlow.Data
 
         public List<StoryFlowConnection> Connections => connections;
         public List<StoryFlowFlowDef> Flows => flows;
+
+        /// <summary>
+        /// True for a script deleted in StoryFlow Editor whose asset a sync kept because something in the project still
+        /// uses it. Its content is what it was before the delete, so starting it refuses instead of playing it. The
+        /// sync that brings the script back, restored in StoryFlow Editor, clears it.
+        /// </summary>
+        public bool RemovedFromStoryFlowEditor => removedFromStoryFlowEditor;
 
         public Dictionary<string, StoryFlowNode> Nodes
         {
@@ -376,6 +386,9 @@ namespace StoryFlow.Data
         }
 
         public void SetFlows(List<StoryFlowFlowDef> flowDefs) => flows = flowDefs;
+
+        /// <summary>Sets or clears <see cref="RemovedFromStoryFlowEditor"/>.</summary>
+        public void SetRemovedFromStoryFlowEditor(bool removed) => removedFromStoryFlowEditor = removed;
 
         /// <summary>
         /// Empties the resolved-asset pool and invalidates the runtime cache. Used by the
