@@ -159,7 +159,9 @@ namespace StoryFlow.Editor
         ///   was at its path and not pending (a pending entry's item had already left the build): to that item's path
         ///   now when the item moved again (A to B, then B to C, gives A to C and B to C), and gone when the item left
         ///   the build. An alias goes as well when its old path, free in the previous build, is a real item's again,
-        ///   since a lookup finds the real item first. The aliases of a swap stay: neither path was ever free.
+        ///   since a lookup finds the real item first. The aliases a swap or a rotation makes stay for the sync that
+        ///   makes them, though neither path was free; an alias the record carries goes once another item held its old
+        ///   path in the previous build, so it never comes back to life when that item is deleted.
         ///
         /// These rules are the Unreal plugin's planner's, rule for rule. As there, identities, paths and hashes match
         /// ignoring case, while whether a path changed, an entry is at its item's path and an alias leads to its own
@@ -505,9 +507,10 @@ namespace StoryFlow.Editor
         }
 
         /// <summary>
-        /// One kind's aliases after this build: the record's own, each following the item it leads to, plus one from
-        /// the old path of each item whose path changed, less those leading to their own path and those whose old
-        /// path, free in the previous build, is a real item's again.
+        /// One kind's aliases after this build: the record's own, each following the item it leads to unless another
+        /// item held its old path in the previous build, plus one from the old path of each item whose path changed,
+        /// less those leading to their own path and those whose old path, free in the previous build, is a real item's
+        /// again.
         /// </summary>
         private static List<StoryFlowProjectAsset.PathAlias> PlanAliases(
             List<StoryFlowProjectAsset.PathAlias> oldAliases, List<StoryFlowOwnedEntry> oldEntries,
@@ -540,11 +543,16 @@ namespace StoryFlow.Editor
 
             foreach (var alias in oldAliases)
             {
-                if (previousAt.TryGetValue(alias.To, out string identity) &&
-                    now.PathById.TryGetValue(identity, out string path))
+                if (!previousAt.TryGetValue(alias.To, out string identity) ||
+                    !now.PathById.TryGetValue(identity, out string path))
                 {
-                    Lead(alias.From, path);
+                    continue;
                 }
+                // Another item held its old path in the previous build, so a lookup found that item first and the alias
+                // was never used. It would come back to life once that item is deleted, leading a deleted script's path
+                // to another script, so it goes now (a swap's or a rotation's alias, carried from the sync that made it).
+                if (previousAt.TryGetValue(alias.From, out string holder) && !Keys.Equals(holder, identity)) continue;
+                Lead(alias.From, path);
             }
             foreach (var entry in oldEntries)
             {

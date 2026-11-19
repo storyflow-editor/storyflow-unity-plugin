@@ -54,6 +54,7 @@ namespace StoryFlow.Tests
             Run(nameof(PlanKeptCopy), PlanKeptCopy);
             Run(nameof(PlanRestoredKeptCopies), PlanRestoredKeptCopies);
             Run(nameof(PlanCarrierInFolder), PlanCarrierInFolder);
+            Run(nameof(PlanRotatedAliasNeverRevives), PlanRotatedAliasNeverRevives);
             Run(nameof(PlanSkipNoManifest), PlanSkipNoManifest);
             Run(nameof(PlanSkipInvalidIds), PlanSkipInvalidIds);
             Run(nameof(PlanSkipPathOutsideBuild), PlanSkipPathOutsideBuild);
@@ -98,6 +99,7 @@ namespace StoryFlow.Tests
             Run(nameof(MissingScriptLogsInsteadOfStartup), MissingScriptLogsInsteadOfStartup);
             Run(nameof(MissingScriptIsReportedAtBuildTime), MissingScriptIsReportedAtBuildTime);
             Run(nameof(OldPathStartsMovedScript), OldPathStartsMovedScript);
+            Run(nameof(RotatedAliasNeverRevives), RotatedAliasNeverRevives);
             Run(nameof(RealScriptWinsOverAnAlias), RealScriptWinsOverAnAlias);
             Run(nameof(OldCharacterPathFindsMovedCharacter), OldCharacterPathFindsMovedCharacter);
             Run(nameof(RealCharacterWinsOverAnAlias), RealCharacterWinsOverAnAlias);
@@ -640,14 +642,53 @@ namespace StoryFlow.Tests
             AssertRecorded("a", plan, StoryFlowOwnedKind.Script, IdA, "scripts/y.json", a);
             AssertRecorded("b", plan, StoryFlowOwnedKind.Script, IdB, "scripts/x.json", b);
 
-            // The next sync of the same build changes nothing: the swap's aliases stay.
-            var next = NewRecord();
-            next.OwnedEntries = plan.NewEntries;
-            next.ScriptAliases = plan.ScriptAliases;
-            var again = PlanFor(next, build);
+            // The next sync of the same build moves nothing, and the swap's aliases go: each leads from a path the other
+            // script held in the previous sync, so it was never used, and it would come back to life once that script
+            // is deleted.
+            var again = PlanFor(Following(plan), build);
             AssertNothingDone("the same build again", again);
-            AssertEqual(Describe(plan.ScriptAliases), Describe(again.ScriptAliases),
-                "the same build again keeps the swap's aliases");
+            AssertEqual(0, again.ScriptAliases.Count, "the same build again drops the swap's aliases");
+        }
+
+        private static void PlanRotatedAliasNeverRevives()
+        {
+            // One sync renames intro to intro_old and intro_new to intro, a script and a character alike. It keeps both
+            // aliases, intro's inert while the new intro holds the path.
+            var oldIntro = ScriptEntry(IdA, "scripts/intro.json");
+            var newIntro = ScriptEntry(IdB, "scripts/intro_new.json");
+            var oldHero = CharacterEntry(CharacterA, "characters/hero.sfc");
+            var newHero = CharacterEntry(CharacterB, "characters/hero_new.sfc");
+            var rotation = new PlanBuild().Script("scripts/intro_old.json", IdA).Script("scripts/intro.json", IdB)
+                .Character(CharacterA, "characters/hero_old.sfc").Character(CharacterB, "characters/hero.sfc");
+            var rotated = PlanFor(NewRecord(oldIntro, newIntro, oldHero, newHero), rotation);
+            AssertEqual("scripts/intro_old.json", AliasTo(rotated.ScriptAliases, "scripts/intro.json"),
+                "the rotation keeps intro's alias");
+            AssertEqual("scripts/intro.json", AliasTo(rotated.ScriptAliases, "scripts/intro_new.json"),
+                "and intro_new's");
+            AssertEqual("characters/hero_old.sfc", AliasTo(rotated.CharacterAliases, "characters/hero.sfc"),
+                "the same for the characters");
+            AssertEqual("characters/hero.sfc", AliasTo(rotated.CharacterAliases, "characters/hero_new.sfc"),
+                "both of them");
+
+            // The next sync deletes what is now at intro: its path finds nothing, as a deleted script's does
+            var deleted = PlanFor(Following(rotated), new PlanBuild().Script("scripts/intro_old.json", IdA)
+                .Character(CharacterA, "characters/hero_old.sfc"));
+            AssertEqual(0, deleted.ScriptAliases.Count,
+                "intro's alias does not come back to life, and intro_new's goes with its script: " +
+                Describe(deleted.ScriptAliases));
+            AssertEqual(0, deleted.CharacterAliases.Count,
+                "nor does the character's: " + Describe(deleted.CharacterAliases));
+
+            // Without the delete, an alias carried from a path another item held goes, and the other one stays
+            var unchanged = PlanFor(Following(rotated), rotation);
+            AssertEqual(null, AliasTo(unchanged.ScriptAliases, "scripts/intro.json"),
+                "the next sync drops intro's alias, carried from a path the new intro held");
+            AssertEqual("scripts/intro.json", AliasTo(unchanged.ScriptAliases, "scripts/intro_new.json"),
+                "and keeps intro_new's, from a path nothing held");
+            AssertEqual(null, AliasTo(unchanged.CharacterAliases, "characters/hero.sfc"),
+                "the same for the characters: the alias from the old hero's path goes");
+            AssertEqual("characters/hero.sfc", AliasTo(unchanged.CharacterAliases, "characters/hero_new.sfc"),
+                "and the other stays");
         }
 
         private static void PlanP5()
@@ -1599,6 +1640,16 @@ namespace StoryFlow.Tests
             record.SyncedProjectId = ReconcileProjectId;
             record.LastReconciledExport = LastExport;
             record.OwnedEntries.AddRange(entries);
+            return record;
+        }
+
+        /// <summary>The record a sync acting on plan leaves, which the next sync plans from.</summary>
+        private static StoryFlowProjectAsset Following(ReconcilePlan plan)
+        {
+            var record = NewRecord();
+            record.OwnedEntries = plan.NewEntries;
+            record.ScriptAliases = plan.ScriptAliases;
+            record.CharacterAliases = plan.CharacterAliases;
             return record;
         }
 
@@ -3069,6 +3120,47 @@ namespace StoryFlow.Tests
                     component.StartDialogue("scripts/intro.json");
                     component.StopDialogue();
                     AssertEqual(2, Warned(), "the next run warns again");
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
+        private static void RotatedAliasNeverRevives()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA, line: "main")
+                    .Script("scripts/intro.json", IdB, line: "old intro")
+                    .Script("scripts/intro_new.json", IdC, line: "new intro"));
+                // One sync renames intro to intro_old and intro_new to intro
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA, line: "main")
+                    .Script("scripts/intro_old.json", IdB, line: "old intro")
+                    .Script("scripts/intro.json", IdC, line: "new intro"));
+                AssertEqual("scripts/intro_old.json", AliasTo(project.ScriptAliases, "scripts/intro.json"),
+                    "the rotation leaves an alias from intro, inert while the new intro holds the path");
+
+                // The next sync deletes the script now at intro
+                project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA, line: "main")
+                    .Script("scripts/intro_old.json", IdB, line: "old intro"));
+
+                AssertTrue(ReferenceEquals(null, project.GetScriptByPath("scripts/intro.json")),
+                    "the deleted script's path finds nothing, not the old intro");
+                StartPlaying();
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    var errors = new List<string>();
+                    component.OnError += errors.Add;
+                    component.StartDialogue("scripts/intro.json");
+                    AssertEqual("Cannot start dialogue: script not found at path \"scripts/intro.json\".",
+                        string.Join("|", errors), "starting it says the script is not found");
+                    AssertTrue(!component.IsDialogueActive(), "and nothing plays");
+                    AssertEqual(0, sync.Warnings.FindAll(line => line.Contains(" moved to ")).Count,
+                        "with no warning that it moved");
                 }
                 finally
                 {
