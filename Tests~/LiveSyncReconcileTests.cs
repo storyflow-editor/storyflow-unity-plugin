@@ -92,6 +92,9 @@ namespace StoryFlow.Tests
             Run(nameof(CurrentSourceKeepsItsAsset), CurrentSourceKeepsItsAsset);
             Run(nameof(RemovedScriptTakesItsMediumAlong), RemovedScriptTakesItsMediumAlong);
             Run(nameof(HandMovedMediumOnANewMediumsPathIsMovedAside), HandMovedMediumOnANewMediumsPathIsMovedAside);
+            Run(nameof(ScanWaitsForAnImportThatCanRemove), ScanWaitsForAnImportThatCanRemove);
+            Run(nameof(KeptAssetIsAskedOfItsUsersOnly), KeptAssetIsAskedOfItsUsersOnly);
+            Run(nameof(RememberedUserLettingGoScansForTheRest), RememberedUserLettingGoScansForTheRest);
             Run(nameof(EmptiedFoldersArePruned), EmptiedFoldersArePruned);
             Run(nameof(TrailingSlashNamesTheSameOutputFolder), TrailingSlashNamesTheSameOutputFolder);
 
@@ -2813,6 +2816,102 @@ namespace StoryFlow.Tests
                 AssertTrue(!File.Exists(side) && !File.Exists(image), "removed together, the script first");
                 AssertEqual("Removed " + side + ": it was deleted in StoryFlow Editor.|Removed " + image +
                     ": nothing in StoryFlow Editor uses it any more.", string.Join("|", report.Removed), "both listed");
+            }
+        }
+
+        private static void ScanWaitsForAnImportThatCanRemove()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA, line: "main")
+                    .Script("scripts/side.json", IdB));
+                string side = SyncOutput + "/scripts/side.asset";
+                // main changes while its asset is read-only with no version control, so the import of scripts fails
+                SetReadOnly(SyncOutput + "/scripts/main.asset", true);
+                EditorStubs.AllAssetPathsCalls = 0;
+                EditorStubs.DependencyQueries.Clear();
+
+                sync.Sync(new SyncBuild().Script("scripts/main.json", IdA, line: "changed"), out var report);
+
+                AssertTrue(File.Exists(side), "the deleted script stays, held by the import's error");
+                AssertTrue(report.Kept.Contains("Kept " + side + ": it was deleted in StoryFlow Editor, but this " +
+                    "sync could not import and save every script the build lists, so it removed nothing."),
+                    "listed: " + string.Join("|", report.Kept));
+                AssertEqual(0, EditorStubs.AllAssetPathsCalls,
+                    "no pass over the project looks for what uses it, as nothing could be removed anyway");
+                AssertEqual(0, EditorStubs.DependencyQueries.Count, "nothing is asked what it uses");
+                SetReadOnly(SyncOutput + "/scripts/main.asset", false);
+            }
+        }
+
+        private static void KeptAssetIsAskedOfItsUsersOnly()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA)
+                    .Script("scripts/side.json", IdB));
+                string side = SyncOutput + "/scripts/side.asset";
+                sync.UserSceneUses(side);
+                var deleted = new SyncBuild().Script("scripts/main.json", IdA);
+                string kept = "Kept " + side + ": it was deleted in StoryFlow Editor, but " + UserScene +
+                    " still uses it.";
+
+                // The sync that first keeps it reads the whole project for what uses it, showing its progress
+                EditorStubs.AllAssetPathsCalls = 0;
+                sync.Sync(deleted, out var report);
+                AssertEqual(kept, string.Join("|", report.Kept), "kept, with what uses it");
+                AssertEqual(1, EditorStubs.AllAssetPathsCalls, "found by one pass over the project");
+                AssertTrue(EditorStubs.ProgressBars.Count > 0 && EditorStubs.ProgressBarsCleared > 0,
+                    "with a progress bar, cleared afterwards: " + string.Join("|", EditorStubs.ProgressBars));
+
+                // The next sync asks only what used it then, which still does
+                EditorStubs.AllAssetPathsCalls = 0;
+                EditorStubs.DependencyQueries.Clear();
+                EditorStubs.ProgressBars.Clear();
+                sync.Sync(deleted, out report);
+                AssertEqual(kept, string.Join("|", report.Kept), "kept again, with what uses it");
+                AssertEqual(0, EditorStubs.AllAssetPathsCalls, "with no pass over the project");
+                AssertEqual(UserScene, string.Join("|", EditorStubs.DependencyQueries), "the scene alone is asked");
+                AssertEqual(0, EditorStubs.ProgressBars.Count, "and no progress bar");
+
+                // The scene lets go of it: only a pass can tell whether anything else uses it
+                EditorStubs.DependencyGuids.Clear();
+                EditorStubs.AllAssetPathsCalls = 0;
+                sync.Sync(deleted, out report);
+                AssertEqual(1, EditorStubs.AllAssetPathsCalls, "one pass over the project");
+                AssertTrue(!File.Exists(side) && report.Removed.Count == 1, "which finds nothing, so it goes");
+            }
+        }
+
+        private static void RememberedUserLettingGoScansForTheRest()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var first = new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA)
+                    .Script("scripts/side.json", IdB).Medium("images/side.png", Bytes(5));
+                first.ScriptMedia["scripts/side.json"] = "images/side.png";
+                sync.Sync(first);
+                string side = SyncOutput + "/scripts/side.asset";
+                string image = SyncOutput + "/images/side.png";
+                EditorStubs.AddDependency(side, image);
+                sync.UserSceneUses(side);
+                var deleted = new SyncBuild().Script("scripts/main.json", IdA);
+                sync.Sync(deleted);
+                AssertTrue(File.Exists(side) && File.Exists(image),
+                    "the scene keeps the script, which keeps the image");
+
+                // The scene lets go of the script, and a prefab starts using the image
+                EditorStubs.DependencyGuids.Remove(AssetDatabase.AssetPathToGUID(UserScene));
+                const string prefab = "Assets/Prefabs/Banner.prefab";
+                EditorStubs.Register(new UnityEngine.Object { name = "Banner" }, prefab);
+                EditorStubs.AddDependency(prefab, image);
+                sync.Sync(deleted, out var report);
+
+                AssertTrue(!File.Exists(side), "the script nothing uses goes");
+                AssertTrue(File.Exists(image),
+                    "the image stays: the script it was kept for went, but the prefab uses it now");
+                AssertTrue(report.Kept.Contains("Kept " + image + ": nothing in StoryFlow Editor uses it any more, " +
+                    "but " + prefab + " still uses it."), "named with the prefab: " + string.Join("|", report.Kept));
             }
         }
 

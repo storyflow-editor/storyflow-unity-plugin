@@ -29,19 +29,32 @@ namespace StoryFlow.Editor
     ///
     /// AfterImport removes, one asset at a time, what the plan removes, once the import made and saved every listed
     /// script and every item of that kind, and only what nothing uses, found by one pass over the project's assets:
-    /// through version control when Unity has a provider, else to the trash. While the editor plays, removals wait for
-    /// the next sync. It prunes the folders that emptied, writes the record and the aliases onto the project asset,
-    /// counts what imports from before the record left (StoryFlowLeftovers) and logs the report. An asset it keeps goes
-    /// back in the record pending, and the report says why. A script asset it keeps, whatever keeps it, is marked
-    /// removed, so starting it refuses: its script was deleted in StoryFlow Editor, or it is an older copy of a script
-    /// the build still has, whose path the mark names. The import clears the mark when it writes a script into the
-    /// asset again. Nothing is moved or removed past a read-only file without version control or an asset modification
-    /// processor's refusal.
+    /// through version control when Unity has a provider, else to the trash. No pass runs when the import's errors
+    /// hold every removal, nor when each asset an earlier sync this editor session kept is still used by what used it
+    /// then. While the editor plays, removals wait for the next sync. It prunes the folders that emptied, writes the
+    /// record and the aliases onto the project asset, counts what imports from before the record left
+    /// (StoryFlowLeftovers) and logs the report. An asset it keeps goes back in the record pending, and the report says
+    /// why. A script asset it keeps, whatever keeps it, is marked removed, so starting it refuses: its script was
+    /// deleted in StoryFlow Editor, or it is an older copy of a script the build still has, whose path the mark names.
+    /// The import clears the mark when it writes a script into the asset again. Nothing is moved or removed past a
+    /// read-only file without version control or an asset modification processor's refusal.
     /// </summary>
     internal sealed class StoryFlowReconcile
     {
         /// <summary>Set once this editor session has logged that a newer StoryFlow Editor enables cleanup.</summary>
         private const string OlderEditorNoteKey = "StoryFlow.Reconcile.OlderEditorNoteLogged";
+
+        /// <summary>
+        /// With the output folder after it, the SessionState key holding what used each asset a sync into that folder
+        /// kept because something used it: a "GUID=user GUID,user GUID" line for each.
+        /// </summary>
+        private const string KeptUsersKey = "StoryFlow.Reconcile.KeptUsers:";
+
+        /// <summary>The title of the progress bar a pass over the project shows.</summary>
+        private const string ScanTitle = "Finding what uses the synced assets";
+
+        /// <summary>How many assets a pass reads between two updates of its progress bar.</summary>
+        private const int ScanProgressEvery = 100;
 
         internal const string RefusedRemoval = "Unity refused to remove it";
 
@@ -801,9 +814,17 @@ namespace StoryFlow.Editor
 
             bool playing = EditorApplication.isPlayingOrWillChangePlaymode;
             var paths = ordered.ConvertAll(item => item.Path);
-            var users = playing ? null : UsersOf(paths, _projectAssetPath, _importedAssets.Keys);
+            // Gate 2 first: what uses a candidate is asked only when a removal could take it
             var unclean = playing ? null : UncleanImport();
+            var asked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int index = 0; !playing && index < ordered.Count; index++)
+            {
+                if (unclean[ordered[index].Candidate.Entry.Kind] == null) asked.Add(paths[index]);
+            }
+            var remembered = RememberedUsers();
+            var users = asked.Count > 0 ? UsersOfCandidates(new List<string>(asked), remembered) : null;
             var kept = new Dictionary<int, string>();
+            var usedBy = new Dictionary<int, List<string>>();
             var removed = RemoveEach(paths, (index, removedPaths) =>
             {
                 if (playing) return "the editor is in Play Mode, so removals wait for the next sync";
@@ -811,8 +832,11 @@ namespace StoryFlow.Editor
                 if (blocker != null) return blocker;
                 // What this sync removed already is no use
                 var stillUsing = users[paths[index]].FindAll(user => !removedPaths.Contains(user));
-                return stillUsing.Count > 0 ? StillUse(stillUsing) : null;
+                if (stillUsing.Count == 0) return null;
+                usedBy[index] = stillUsing;
+                return StillUse(stillUsing);
             }, kept);
+            RememberUsers(paths, asked, removed, usedBy, remembered);
 
             for (int index = 0; index < ordered.Count; index++)
             {
@@ -830,6 +854,81 @@ namespace StoryFlow.Editor
                     Touch(path);
                 }
             }
+        }
+
+        /// <summary>
+        /// What uses each of targets, the candidates a removal could take. One a sync kept earlier this editor session
+        /// is asked first of what used it then (remembered, by GUID), and one of those that still uses it keeps it,
+        /// with no pass over the project. When a target has none that still does, one full pass (UsersOf) answers for
+        /// every target, since it costs the same for all: so every list is whole whenever a removal may follow, and a
+        /// candidate is never removed for a user remembered for it that this sync removes, while something else uses
+        /// it.
+        /// </summary>
+        private Dictionary<string, List<string>> UsersOfCandidates(List<string> targets,
+            Dictionary<string, List<string>> remembered)
+        {
+            var users = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (string target in targets)
+            {
+                var still = new List<string>();
+                if (remembered.TryGetValue(AssetDatabase.AssetPathToGUID(target), out var userGuids))
+                {
+                    foreach (string userGuid in userGuids)
+                    {
+                        string user = AssetDatabase.GUIDToAssetPath(userGuid);
+                        if (IsUser(user, _projectAssetPath, _importedAssets.Keys) && !SamePath(user, target) &&
+                            Array.Exists(AssetDatabase.GetDependencies(user, false), path => SamePath(path, target)))
+                        {
+                            still.Add(user);
+                        }
+                    }
+                }
+                if (still.Count == 0) return UsersOf(targets, _projectAssetPath, _importedAssets.Keys);
+                users[target] = still;
+            }
+            return users;
+        }
+
+        /// <summary>
+        /// What used each asset a sync into this output folder kept this editor session because something used it,
+        /// by the asset's GUID: SessionState keeps it across domain reloads until the editor quits.
+        /// </summary>
+        private Dictionary<string, List<string>> RememberedUsers()
+        {
+            var remembered = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (string line in SessionState.GetString(KeptUsersKey + _outputPath, "").Split('\n'))
+            {
+                int equals = line.IndexOf('=');
+                if (equals <= 0) continue;
+                remembered[line.Substring(0, equals)] = new List<string>(
+                    line.Substring(equals + 1).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+            }
+            return remembered;
+        }
+
+        /// <summary>
+        /// Remembers for this editor session what uses each candidate at paths that the sync kept because something
+        /// uses it (usedBy), so the next sync asks those first. One removed, or asked about and used by nothing, is
+        /// forgotten; one the sync could not ask about (not in asked: the editor plays, or its kind's import had
+        /// errors) keeps what was remembered. Only this sync's candidates stay remembered.
+        /// </summary>
+        private void RememberUsers(List<string> paths, HashSet<string> asked, HashSet<int> removed,
+            Dictionary<int, List<string>> usedBy, Dictionary<string, List<string>> remembered)
+        {
+            var lines = new List<string>();
+            for (int index = 0; index < paths.Count; index++)
+            {
+                string guid = AssetDatabase.AssetPathToGUID(paths[index]);
+                if (removed.Contains(index) || guid.Length == 0) continue;
+                List<string> userGuids = null;
+                if (usedBy.TryGetValue(index, out var users))
+                    userGuids = users.ConvertAll(user => AssetDatabase.AssetPathToGUID(user));
+                else if (!asked.Contains(paths[index]))
+                    remembered.TryGetValue(guid, out userGuids);
+                userGuids?.RemoveAll(string.IsNullOrEmpty);
+                if (userGuids != null && userGuids.Count > 0) lines.Add(guid + "=" + string.Join(",", userGuids));
+            }
+            SessionState.SetString(KeptUsersKey + _outputPath, string.Join("\n", lines));
         }
 
         /// <summary>
@@ -1123,26 +1222,44 @@ namespace StoryFlow.Editor
 
         /// <summary>
         /// What uses each of targets: one pass over the project's assets, scenes and prefabs, each asked for what it
-        /// holds directly. StoryFlow's own assets are no use: the project asset at projectAssetPath and own.
+        /// holds directly, with a progress bar while it reads them. StoryFlow's own assets are no use: the project
+        /// asset at projectAssetPath and own.
         /// </summary>
         internal static Dictionary<string, List<string>> UsersOf(List<string> targets, string projectAssetPath,
             ICollection<string> own)
         {
             var users = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (string target in targets) users[target] = new List<string>();
-            foreach (string path in AssetDatabase.GetAllAssetPaths())
+            string[] paths = AssetDatabase.GetAllAssetPaths();
+            try
             {
-                if (!path.StartsWith("Assets/", StringComparison.Ordinal) || SamePath(path, projectAssetPath) ||
-                    own.Contains(path) || AssetDatabase.IsValidFolder(path))
+                for (int index = 0; index < paths.Length; index++)
                 {
-                    continue;
-                }
-                foreach (string dependency in AssetDatabase.GetDependencies(path, false))
-                {
-                    if (users.TryGetValue(dependency, out var list) && !SamePath(dependency, path)) list.Add(path);
+                    string path = paths[index];
+                    if (index % ScanProgressEvery == 0)
+                        EditorUtility.DisplayProgressBar(ScanTitle, path, (float)index / paths.Length);
+                    if (!IsUser(path, projectAssetPath, own)) continue;
+                    foreach (string dependency in AssetDatabase.GetDependencies(path, false))
+                    {
+                        if (users.TryGetValue(dependency, out var list) && !SamePath(dependency, path)) list.Add(path);
+                    }
                 }
             }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+            }
             return users;
+        }
+
+        /// <summary>
+        /// True for an asset at path whose references count as uses: one of the project's assets, scenes and prefabs,
+        /// never a folder, the project asset at projectAssetPath or one of StoryFlow's own (own).
+        /// </summary>
+        private static bool IsUser(string path, string projectAssetPath, ICollection<string> own)
+        {
+            return !string.IsNullOrEmpty(path) && path.StartsWith("Assets/", StringComparison.Ordinal) &&
+                   !SamePath(path, projectAssetPath) && !own.Contains(path) && !AssetDatabase.IsValidFolder(path);
         }
 
         /// <summary>
