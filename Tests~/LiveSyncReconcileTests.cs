@@ -79,6 +79,7 @@ namespace StoryFlow.Tests
             Run(nameof(BuildMissingASidecarReconcilesNothing), BuildMissingASidecarReconcilesNothing);
             Run(nameof(SkippedSourcesReconcileNothing), SkippedSourcesReconcileNothing);
             Run(nameof(UnreadableBuildInfoStopsOnlyTheReconcile), UnreadableBuildInfoStopsOnlyTheReconcile);
+            Run(nameof(ScriptNamedLikeASidecarInAFolderSyncs), ScriptNamedLikeASidecarInAFolderSyncs);
             Run(nameof(OutsidePathSaysToExportAgain), OutsidePathSaysToExportAgain);
             Run(nameof(BlockedMoveFallsBackToCreate), BlockedMoveFallsBackToCreate);
             Run(nameof(OldEditorBuildLogsOnce), OldEditorBuildLogsOnce);
@@ -2449,6 +2450,35 @@ namespace StoryFlow.Tests
                 AssertEqual(recordBefore, DescribeRecord(project), "the record stays as it was");
                 AssertTrue(project.GetScriptByPath("scripts/main.json") != null &&
                     project.GetCharacterAsset("characters/hero.sfc") != null, "the import goes on as today");
+            }
+        }
+
+        private static void ScriptNamedLikeASidecarInAFolderSyncs()
+        {
+            using (var sync = new SyncFixture())
+            {
+                // Only the build's own sidecars, at its root, are no scripts: act1/characters.json is one
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA)
+                    .Script("act1/characters.json", IdB).Character(Hero, "characters/hero.sfc"));
+                string first = SyncOutput + "/act1/characters.asset";
+                string guid = AssetDatabase.AssetPathToGUID(first);
+                AssertTrue(guid.Length > 0, "the script is imported");
+
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Script("act2/characters.json", IdB).Character(Hero, "characters/hero.sfc"), out var report);
+                AssertEqual(null, report.NotReconciledReason, "the build reads whole, so the sync reconciles");
+                AssertEqual(SyncOutput + "/act2/characters.asset", AssetDatabase.GUIDToAssetPath(guid),
+                    "and moves the script, keeping its GUID");
+                AssertTrue(ReferenceEquals(AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(
+                    SyncOutput + "/act2/characters.asset"), project.GetScriptByPath("act2/characters.json")),
+                    "the project finds it at its path");
+
+                project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Character(Hero, "characters/hero.sfc"), out report);
+                AssertTrue(!File.Exists(SyncOutput + "/act2/characters.asset") && report.Removed.Count == 1,
+                    "deleted, it is removed: " + string.Join("|", report.Removed));
+                AssertTrue(project.GetCharacterAsset("characters/hero.sfc") != null,
+                    "while the build's own characters.json still imports the hero");
             }
         }
 
