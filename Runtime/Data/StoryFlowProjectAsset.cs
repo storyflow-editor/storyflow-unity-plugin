@@ -49,6 +49,14 @@ namespace StoryFlow.Data
         /// </summary>
         [HideInInspector] public List<StoryFlowOwnedEntry> OwnedEntries = new();
 
+        /// <summary>
+        /// The GUIDs of assets in the output folder that Clean Up Leftovers leaves alone: what the record forgot when
+        /// the folder switched to another project, so two projects sharing it never offer each other's assets, and
+        /// what the user chose to keep. Neither a sync's count nor the command offers them. One goes once the record
+        /// owns its asset again or the asset is gone.
+        /// </summary>
+        [HideInInspector] public List<string> IgnoredLeftovers = new();
+
         [Header("Startup")]
         public StoryFlowScriptAsset StartupScript;
 

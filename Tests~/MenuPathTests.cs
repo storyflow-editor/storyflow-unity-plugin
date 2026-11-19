@@ -28,7 +28,9 @@ namespace StoryFlow.Tests
                     foreach (Match match in Regex.Matches(text, "SettingsPath = \"Project/([^\"]+)\""))
                         menus.Add("Edit > Project Settings > " + match.Groups[1].Value);
                 }
-                var named = sources.SelectMany(text => Regex.Matches(text, "(?:Tools|Assets|Edit)(?: > [A-Z][A-Za-z]*(?: [A-Z][A-Za-z]*)*)+")
+                // A menu item that opens a window ends in "...", which a message names too
+                var menuPath = "(?:Tools|Assets|Edit)(?: > [A-Z][A-Za-z]*(?: [A-Z][A-Za-z]*)*)+(?:\\.\\.\\.)?";
+                var named = sources.SelectMany(text => Regex.Matches(text, menuPath)
                     .Cast<Match>().Select(match => match.Value)).Distinct().ToList();
                 AssertTrue(named.Count > 0, "messages name menus");
                 foreach (var menu in named)

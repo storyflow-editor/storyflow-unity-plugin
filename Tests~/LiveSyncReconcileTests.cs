@@ -105,6 +105,18 @@ namespace StoryFlow.Tests
             Run(nameof(SaveWithOldCharacterKeyLoads), SaveWithOldCharacterKeyLoads);
             Run(nameof(SaveWithOldAndNewKeyLoadsTheNewOne), SaveWithOldAndNewKeyLoadsTheNewOne);
             Run(nameof(SavedKeysMovingToOneCharacterStayPut), SavedKeysMovingToOneCharacterStayPut);
+
+            Run(nameof(FindsLeftoversByTypeAndRecord), FindsLeftoversByTypeAndRecord);
+            Run(nameof(SkipsAnotherProjectsSubtree), SkipsAnotherProjectsSubtree);
+            Run(nameof(FindsLeftoversInTheOldLayout), FindsLeftoversInTheOldLayout);
+            Run(nameof(PairsByNodeIds), PairsByNodeIds);
+            Run(nameof(PairsCharactersByTheirId), PairsCharactersByTheirId);
+            Run(nameof(TakesOverOldGuidWhenCurrentIsUnused), TakesOverOldGuidWhenCurrentIsUnused);
+            Run(nameof(TakesOverACharacterToo), TakesOverACharacterToo);
+            Run(nameof(MarksKeptLeftoverRemoved), MarksKeptLeftoverRemoved);
+            Run(nameof(SyncCountsLeftoversAndNamesTheCommand), SyncCountsLeftoversAndNamesTheCommand);
+            Run(nameof(IgnoresWhatASwitchForgot), IgnoresWhatASwitchForgot);
+            Run(nameof(UntickedLeftoverStaysAndIsNoLongerCounted), UntickedLeftoverStaysAndIsNoLongerCounted);
         }
 
         // Fixture builds in the shapes StoryFlow Editor exports, with single quotes for readability: ReadBuild writes
@@ -3377,6 +3389,505 @@ namespace StoryFlow.Tests
             }
         }
 
+        // ---- Leftovers ----
+        //
+        // What imports from before the ownership record left in the output folder, which no sync can attribute: Clean
+        // Up Leftovers (StoryFlowLeftovers) finds them by type and folder and pairs each with the current asset it is
+        // an older copy of where it can. Its Remove takes away the unused ones, gives a used one whose pair nothing
+        // uses that pair's place and content, and keeps the rest, a kept script marked removed. Every reconciling sync
+        // counts them and names the command. Each test makes its leftovers the way they came about: syncs of builds
+        // from an older StoryFlow Editor, which attribute nothing, then the first sync of a newer one, which adopts
+        // only what its build has.
+
+        private static void FindsLeftoversByTypeAndRecord()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = sync.SyncBeforeTheRecord(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Script("scripts/side.json", IdB).Script("scripts/kept.json", IdC)
+                    .Character(Hero, "characters/hero.sfc").Character(Villain, "characters/villain.sfc")
+                    .DataAsset(Sword).DataAsset(Blade).Medium("images/old.png", Bytes(1)));
+                AssertEqual("", Describe(StoryFlowLeftovers.Find(project)),
+                    "what the project holds is no leftover, though no record lists it yet");
+
+                // The first sync of a newer StoryFlow Editor adopts main, moved to act1, kept, the hero, the sword and
+                // a new image. The next one deletes kept, which a scene uses, so the record keeps it pending.
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("act1/main.json", IdA)
+                    .Script("scripts/kept.json", IdC).Character(Hero, "characters/hero.sfc").DataAsset(Sword)
+                    .Medium("images/new.png", Bytes(2)));
+                sync.UserSceneUses(SyncOutput + "/scripts/kept.asset");
+                project = sync.Sync(new SyncBuild().Script("act1/main.json", IdA)
+                    .Character(Hero, "characters/hero.sfc").DataAsset(Sword).Medium("images/new.png", Bytes(2)));
+                AssertTrue(FindEntry(project.OwnedEntries, IdC)?.Pending == true, "the record keeps kept, pending");
+                // A script asset outside the output folder, and an asset of the user's own type inside it
+                CreateStubScript("Assets/Elsewhere/stray.asset");
+                EditorStubs.Register(new UnityEngine.Object { name = "notes" }, SyncOutput + "/notes.asset");
+
+                var leftovers = StoryFlowLeftovers.Find(project);
+
+                string image = SyncOutput + "/images/old.png";
+                AssertEqual("Script " + SyncOutput + "/scripts/main.asset|Script " + SyncOutput +
+                    "/scripts/side.asset|Character " + SyncOutput + "/characters/villain.asset|DataAsset " +
+                    SyncOutput + "/DataAssets/" + Blade + ".asset|Media " + image, Describe(leftovers),
+                    "the scripts, characters and Data Assets in the folder that neither the record nor the project " +
+                    "holds, then the media the same way, by kind and path");
+                AssertTrue(leftovers.TrueForAll(leftover => leftover.UsedBy.Count == 0 && leftover.PairedWith == null),
+                    "nothing uses them and none has a pair");
+
+                // A medium is listed only: Unity can't tell which of them earlier syncs copied
+                var report = StoryFlowLeftovers.CleanUp(leftovers);
+                AssertTrue(File.Exists(image), "Clean Up leaves the medium where it is");
+                AssertEqual(4, report.Removed.Count,
+                    "and removes the rest, which nothing uses: " + string.Join("|", report.Removed));
+                AssertTrue(report.ReconcileLines().TrueForAll(line => !line.Contains(image)),
+                    "saying nothing of the medium");
+            }
+        }
+
+        private static void SkipsAnotherProjectsSubtree()
+        {
+            using (var sync = new SyncFixture())
+            {
+                // Another project synced into a folder inside this one's, and a script asset no sync made in a folder
+                // whose name only starts like that one
+                sync.Sync(new SyncBuild { ProjectId = OtherProjectId }.Script("scripts/b.json", IdB),
+                    SyncOutput + "/Other", out _);
+                CreateStubScript(SyncOutput + "/Other2/x.asset");
+
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA), out var report);
+                var leftovers = StoryFlowLeftovers.Find(project);
+
+                AssertEqual("Script " + SyncOutput + "/Other2/x.asset", Describe(leftovers),
+                    "the other project's folder holds its own assets, never this one's leftovers");
+                AssertEqual(1, report.Leftovers, "nor does a sync count them");
+            }
+        }
+
+        private static void FindsLeftoversInTheOldLayout()
+        {
+            using (var sync = new SyncFixture())
+            {
+                // The first release imported into Scripts, Characters and Media with SF_ names, beside an
+                // SF_Project.asset that holds its scripts
+                string oldProject = SyncOutput + "/SF_Project.asset";
+                string oldScript = SyncOutput + "/Scripts/SF_main.asset";
+                string oldCharacter = SyncOutput + "/Characters/SF_Char_hero.asset";
+                string oldImage = SyncOutput + "/Media/Images/bg.png";
+                CreateStubScript(oldScript);
+                StubFolder(SyncOutput + "/Characters");
+                AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<StoryFlowCharacterAsset>(), oldCharacter);
+                StubFolder(SyncOutput + "/Media/Images");
+                File.WriteAllBytes(oldImage, Bytes(3));
+                AssetDatabase.LoadAssetAtPath<Sprite>(oldImage);
+                AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<StoryFlowProjectAsset>(), oldProject);
+                EditorStubs.AddDependency(oldProject, oldScript);
+
+                var project = sync.Sync(new SyncBuild().Script("act1/main.json", IdA), out var report);
+                var leftovers = StoryFlowLeftovers.Find(project);
+
+                AssertEqual("Script " + oldScript + "|Character " + oldCharacter + "|Media " + oldImage,
+                    Describe(leftovers), "found in the old folders under the old names, the old project asset in the " +
+                    "output folder itself hiding none of them");
+                var script = LeftoverAt(leftovers, oldScript);
+                AssertEqual(oldProject, script != null ? string.Join("|", script.UsedBy) : null,
+                    "the old project asset uses its script");
+                AssertEqual(2, report.Leftovers, "the sync counts both");
+
+                report = StoryFlowLeftovers.CleanUp(leftovers);
+
+                AssertTrue(!File.Exists(oldCharacter) && !AssetDatabase.IsValidFolder(SyncOutput + "/Characters"),
+                    "the unused character goes, and the folder it emptied");
+                AssertTrue(File.Exists(oldScript) && Marked(oldScript),
+                    "the script the old project asset holds stays, marked removed");
+                AssertTrue(File.Exists(oldImage), "the image is listed only");
+            }
+        }
+
+        private static void PairsByNodeIds()
+        {
+            using (var sync = new SyncFixture())
+            {
+                string IdF = new string('f', 32);
+                // Before the record, intro moves to act1 with its node ids. lonely is deleted, sharing only the start
+                // node's "0" with what stays, and split is deleted, sharing a node id with each of two current scripts.
+                sync.SyncBeforeTheRecord(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Nodes("scripts/main.json", "0", "main-1")
+                    .Script("scripts/intro.json", IdB).Nodes("scripts/intro.json", "0", "intro-1", "intro-2")
+                    .Script("scripts/lonely.json", IdC).Nodes("scripts/lonely.json", "0", "lonely-1")
+                    .Script("scripts/split.json", IdD).Nodes("scripts/split.json", "0", "half-1", "half-2"));
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Nodes("scripts/main.json", "0", "main-1")
+                    .Script("act1/intro.json", IdB).Nodes("act1/intro.json", "0", "intro-1", "intro-2")
+                    .Script("act2/one.json", IdE).Nodes("act2/one.json", "0", "half-1")
+                    .Script("act2/two.json", IdF).Nodes("act2/two.json", "0", "half-2"));
+
+                var leftovers = StoryFlowLeftovers.Find(project);
+
+                AssertEqual(SyncOutput + "/scripts/intro.asset -> " + SyncOutput + "/act1/intro.asset|" +
+                    SyncOutput + "/scripts/lonely.asset -> none|" + SyncOutput + "/scripts/split.asset -> none",
+                    Pairs(leftovers), "an older copy pairs with the one current script it shares a node id with, the " +
+                    "start node's 0 apart, and with none when it shares ids with two");
+            }
+        }
+
+        private static void PairsCharactersByTheirId()
+        {
+            using (var sync = new SyncFixture())
+            {
+                // A character's name key is "<da_ id>.cf_name", keyed on the character that declares the name
+                string heroName = Hero + ".cf_name";
+                string villainName = Villain + ".cf_name";
+                sync.SyncBeforeTheRecord(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Character(Hero, "characters/hero.sfc").Named("characters/hero.sfc", heroName)
+                    .Character(Villain, "characters/villain.sfc").Named("characters/villain.sfc", villainName)
+                    .Character(CharacterB, "characters/guard.sfc").Named("characters/guard.sfc", "Old Guard"));
+                // The hero and the villain move, the twin inherits the villain's name and the guard, named before
+                // characters had ids, is deleted
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Character(Hero, "characters/heroes/hero.sfc").Named("characters/heroes/hero.sfc", heroName)
+                    .Character(Villain, "characters/v/villain.sfc").Named("characters/v/villain.sfc", villainName)
+                    .Character(CharacterA, "characters/twin.sfc").Named("characters/twin.sfc", villainName));
+
+                var leftovers = StoryFlowLeftovers.Find(project);
+
+                AssertEqual(SyncOutput + "/characters/guard.asset -> none|" + SyncOutput +
+                    "/characters/hero.asset -> " + SyncOutput + "/characters/heroes/hero.asset|" + SyncOutput +
+                    "/characters/villain.asset -> none",
+                    Pairs(leftovers), "an older copy pairs with the current character its name key's id names, but " +
+                    "not when another current character carries the name too, nor when its name is no key");
+            }
+        }
+
+        private static void TakesOverOldGuidWhenCurrentIsUnused()
+        {
+            using (var sync = new SyncFixture())
+            {
+                // Before the record, intro moves from scripts to act1: a scene holds its older copy, and the sync made
+                // the current one fresh
+                sync.SyncBeforeTheRecord(new SyncBuild().Script("main.json", IdA)
+                    .Script("scripts/intro.json", IdB, line: "old").Nodes("scripts/intro.json", "intro-1"));
+                string old = SyncOutput + "/scripts/intro.asset";
+                string place = SyncOutput + "/act1/intro.asset";
+                var script = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(old);
+                string oldGuid = AssetDatabase.AssetPathToGUID(old);
+                sync.UserSceneUses(old);
+                var build = new SyncBuild().Script("act1/intro.json", IdB, line: "new")
+                    .Nodes("act1/intro.json", "intro-1").Script("main.json", IdA);
+                var project = sync.Sync(build);
+                string currentGuid = AssetDatabase.AssetPathToGUID(place);
+
+                var leftovers = StoryFlowLeftovers.Find(project);
+                AssertEqual(old + " -> " + place, Pairs(leftovers), "the older copy pairs with the current one");
+                AssertEqual(UserScene, leftovers.Count == 1 ? string.Join("|", leftovers[0].UsedBy) : null,
+                    "which the scene uses");
+
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    component.Script = script;
+                    component.StartDialogue();
+                    AssertEqual("old", component.GetCurrentDialogue()?.Text,
+                        "the scene's older copy plays its old content");
+                    component.StopDialogue();
+
+                    EditorStubs.Calls.Clear();
+                    var report = StoryFlowLeftovers.CleanUp(leftovers);
+
+                    AssertEqual(place, AssetDatabase.GUIDToAssetPath(oldGuid),
+                        "the older copy moves to the current one's path, keeping its GUID");
+                    AssertTrue(ReferenceEquals(script, AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(place)),
+                        "the same asset is there");
+                    AssertEqual("", AssetDatabase.GUIDToAssetPath(currentGuid),
+                        "the current copy, which nothing used, goes");
+                    AssertTrue(EditorStubs.HasCall("MoveAssetToTrash:" + SyncOutput + "/act1/intro_Replaced.asset"),
+                        "moved aside, then removed as a sync removes an asset");
+                    AssertEqual(place, string.Join("|", AssetDatabase.GetDependencies(UserScene, false)),
+                        "the scene still holds the older copy");
+                    AssertEqual("act1/intro.json", script.ScriptPath, "which holds the current script now");
+                    AssertTrue(!script.RemovedFromStoryFlowEditor, "unmarked");
+                    AssertTrue(ReferenceEquals(script, project.GetScriptByPath("act1/intro.json")) &&
+                        ReferenceEquals(script, project.StartupScript),
+                        "the project lists it in the current copy's place");
+                    var entry = FindEntry(project.OwnedEntries, IdB);
+                    AssertTrue(entry != null && entry.Guid == oldGuid && !entry.Pending, "and so does the record");
+                    AssertEqual(1, EditorStubs.CountCalls("SaveAssetIfDirty:" + SyncProjectAsset),
+                        "written with the project asset");
+                    AssertEqual(1, EditorStubs.CountCalls("SaveAssetIfDirty:" + place),
+                        "as is the older copy, with the current content");
+                    AssertEqual("Moved " + old + " to " + place + ": an earlier sync left it behind, and " + UserScene +
+                        " still uses it, so it took the place of the copy syncs made there and holds its content now.",
+                        string.Join("|", report.Moved), "the report says so");
+                    AssertEqual("Removed the copy syncs made at " + place + ": nothing used it, and " + old +
+                        " took its place.", string.Join("|", report.Removed), "and that the current copy went");
+                    AssertEqual(0, report.Kept.Count + report.Failures.Count, "nothing is kept or failed");
+                    AssertTrue(!AssetDatabase.IsValidFolder(SyncOutput + "/scripts"), "the folder it left is pruned");
+
+                    component.StartDialogue();
+                    AssertEqual("new", component.GetCurrentDialogue()?.Text,
+                        "the scene's component plays the current script, though it read the old one this session");
+                    component.StopDialogue();
+                }
+                finally
+                {
+                    ClearManager();
+                }
+
+                // The next sync finds the older copy in the current one's place, up to date
+                EditorStubs.Calls.Clear();
+                project = sync.Sync(build, out var next);
+                AssertEqual(0, EditorStubs.CountCalls("SaveAssetIfDirty:" + place) +
+                    EditorStubs.CountCalls("CreateAsset:" + place), "the next sync has nothing to write into it");
+                AssertEqual(0, next.Leftovers + next.Moved.Count + next.Removed.Count + next.Kept.Count,
+                    "nor anything to move, remove, keep or count");
+                AssertEqual(oldGuid, FindEntry(project.OwnedEntries, IdB)?.Guid, "and carries it on");
+            }
+        }
+
+        private static void TakesOverACharacterToo()
+        {
+            using (var sync = new SyncFixture())
+            {
+                // Before the record, the hero moves into a heroes folder: something holds its older copy
+                string heroName = Hero + ".cf_name";
+                sync.SyncBeforeTheRecord(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Character(Hero, "characters/hero.sfc", coins: 5).Named("characters/hero.sfc", heroName));
+                string old = SyncOutput + "/characters/hero.asset";
+                string place = SyncOutput + "/characters/heroes/hero.asset";
+                var character = AssetDatabase.LoadAssetAtPath<StoryFlowCharacterAsset>(old);
+                string oldGuid = AssetDatabase.AssetPathToGUID(old);
+                sync.UserSceneUses(old);
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Character(Hero, "characters/heroes/hero.sfc", coins: 9)
+                    .Named("characters/heroes/hero.sfc", heroName));
+                string certified = AssetDatabase.LoadAssetAtPath<StoryFlowCharacterAsset>(place).ImportedSourceHash;
+
+                var report = StoryFlowLeftovers.CleanUp(StoryFlowLeftovers.Find(project));
+
+                AssertEqual(place, AssetDatabase.GUIDToAssetPath(oldGuid),
+                    "the older copy takes the current one's place, keeping its GUID");
+                AssertTrue(ReferenceEquals(character, project.GetCharacterAsset("characters/heroes/hero.sfc")),
+                    "and the project lists it there");
+                AssertEqual("characters/heroes/hero.sfc", character.CharacterPath, "with the current content");
+                AssertEqual(certified, character.ImportedSourceHash, "certified as the current copy was");
+                var entry = FindEntry(project.OwnedEntries, Hero);
+                AssertTrue(entry != null && entry.Guid == oldGuid, "and the record carries it");
+                AssertTrue(report.Moved.Count == 1 && report.Removed.Count == 1 && report.Kept.Count == 0,
+                    "one move and one removal: " + string.Join("|", report.ReconcileLines()));
+            }
+        }
+
+        private static void MarksKeptLeftoverRemoved()
+        {
+            using (var sync = new SyncFixture())
+            {
+                EditorStubs.VersionControlActive = true;
+                // Before the record, side, gone and vetoed are deleted and twin moves to act1. A scene uses side and
+                // both copies of twin, and a processor refuses vetoed's removal.
+                sync.SyncBeforeTheRecord(new SyncBuild().Script("main.json", IdA)
+                    .Script("scripts/side.json", IdB, line: "side").Script("scripts/gone.json", IdC)
+                    .Script("scripts/twin.json", IdD).Nodes("scripts/twin.json", "twin-1")
+                    .Script("scripts/vetoed.json", IdE));
+                var project = sync.Sync(new SyncBuild().Script("main.json", IdA).Script("act1/twin.json", IdD)
+                    .Nodes("act1/twin.json", "twin-1"));
+                string side = SyncOutput + "/scripts/side.asset";
+                string gone = SyncOutput + "/scripts/gone.asset";
+                string twin = SyncOutput + "/scripts/twin.asset";
+                string vetoed = SyncOutput + "/scripts/vetoed.asset";
+                string currentTwin = SyncOutput + "/act1/twin.asset";
+                sync.UserSceneUses(side);
+                sync.UserSceneUses(twin);
+                sync.UserSceneUses(currentTwin);
+                EditorStubs.RefusedDeletes.Add(vetoed);
+                var leftovers = StoryFlowLeftovers.Find(project);
+                AssertEqual(gone + " -> none|" + side + " -> none|" + twin + " -> " + currentTwin + "|" + vetoed +
+                    " -> none", Pairs(leftovers), "the leftovers");
+
+                // Not while the editor plays
+                EditorApplication.isPlayingOrWillChangePlaymode = true;
+                var report = StoryFlowLeftovers.CleanUp(leftovers);
+                AssertEqual("The editor is in Play Mode or compiling scripts. Clean up again once it is done.",
+                    report.NotReconciledReason, "Clean Up says why it waits");
+                AssertTrue(File.Exists(gone) && !Marked(side) && report.ReconcileLines().Count == 1,
+                    "and does nothing");
+                EditorApplication.isPlayingOrWillChangePlaymode = false;
+
+                EditorStubs.Calls.Clear();
+                report = StoryFlowLeftovers.CleanUp(leftovers);
+
+                AssertTrue(!File.Exists(gone) && EditorStubs.HasCall("DeleteAsset:" + gone) &&
+                    EditorStubs.HasCall("Provider.Delete:" + gone),
+                    "an unused leftover is removed as a sync removes an asset, through version control here");
+                AssertEqual("Removed " + gone + ": an earlier sync left it behind and nothing uses it.",
+                    string.Join("|", report.Removed), "the report says so");
+                AssertTrue(File.Exists(side) && Marked(side), "a used one stays, marked removed");
+                int checkout = EditorStubs.Calls.IndexOf("MakeEditable:" + side);
+                int write = EditorStubs.Calls.IndexOf("SaveAssetIfDirty:" + side);
+                AssertTrue(checkout >= 0 && checkout < write,
+                    "written as the import writes an asset, checked out first");
+                AssertTrue(File.Exists(twin) && Marked(twin) && File.Exists(currentTwin) && !Marked(currentTwin),
+                    "so does one whose pair is in use too, and the pair stays as it was");
+                AssertTrue(File.Exists(vetoed) && Marked(vetoed), "so does one whose removal is refused");
+                string keptSide = "Kept " + side + ": an earlier sync left it behind, but " + UserScene +
+                    " still uses it.";
+                AssertEqual(keptSide + "|Kept " + twin + ": an earlier sync left it behind, but " + UserScene +
+                    " still uses it, and " + UserScene + " still uses its pair " + currentTwin + ".|Kept " + vetoed +
+                    ": an earlier sync left it behind, but Unity refused to remove it.",
+                    string.Join("|", report.Kept), "each listed with what uses it or why it stays");
+                AssertTrue(sync.Warnings.Contains("[StoryFlow] " + keptSide), "as a console warning");
+                AssertTrue(!report.HasFailures, "with no failure: " + string.Join("|", report.Failures));
+
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    var errors = new List<string>();
+                    component.OnError += errors.Add;
+                    component.StartDialogue(AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(side));
+                    AssertTrue(errors.Count == 1 && !component.IsDialogueActive(),
+                        "starting the kept script refuses instead of playing its old content: " +
+                        string.Join("|", errors));
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
+        private static void SyncCountsLeftoversAndNamesTheCommand()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.SyncBeforeTheRecord(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Script("scripts/side.json", IdB).Script("scripts/c.json", IdC).DataAsset(Blade)
+                    .Medium("images/old.png", Bytes(1)));
+                var build = new SyncBuild().Script("scripts/main.json", IdA).DataAsset(Sword);
+                var project = sync.Sync(build, out var report);
+
+                AssertEqual(3, report.Leftovers,
+                    "a sync counts the scripts and the Data Asset earlier syncs left, not the medium");
+                AssertTrue(report.Summarize().EndsWith(", 3 leftovers to review in Tools > StoryFlow > Clean Up " +
+                    "Leftovers...", StringComparison.Ordinal), "the summary names the command: " + report.Summarize());
+                AssertTrue(sync.Logs.Contains("[StoryFlow] Earlier syncs left 3 assets in " + SyncOutput + " that no " +
+                    "sync tracks. To review them, choose Tools > StoryFlow > Clean Up Leftovers..."),
+                    "and so does the console");
+
+                // A build that reconciles nothing counts nothing
+                sync.Logs.Clear();
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA).DataAsset(Sword),
+                    out report);
+                AssertEqual(0, report.Leftovers, "an older build counts none");
+                AssertTrue(!sync.Logs.Exists(line => line.Contains("Clean Up Leftovers")), "nor names the command");
+
+                StoryFlowLeftovers.CleanUp(StoryFlowLeftovers.Find(project)
+                    .FindAll(leftover => leftover.Kind == StoryFlowOwnedKind.Script));
+                sync.Sync(build, out report);
+                AssertEqual(1, report.Leftovers, "the one left");
+                AssertTrue(report.Summarize().EndsWith(", 1 leftover to review in Tools > StoryFlow > Clean Up " +
+                    "Leftovers...", StringComparison.Ordinal), "named as one: " + report.Summarize());
+                AssertTrue(sync.Logs.Contains("[StoryFlow] Earlier syncs left 1 asset in " + SyncOutput + " that no " +
+                    "sync tracks. To review it, choose Tools > StoryFlow > Clean Up Leftovers..."),
+                    "in the console too");
+
+                StoryFlowLeftovers.CleanUp(StoryFlowLeftovers.Find(project));
+                sync.Logs.Clear();
+                sync.Sync(build, out report);
+                AssertEqual(0, report.Leftovers, "none left");
+                AssertTrue(!report.Summarize().Contains("leftover") &&
+                    !sync.Logs.Exists(line => line.Contains("Clean Up Leftovers")),
+                    "and the command goes unnamed: " + report.Summarize());
+            }
+        }
+
+        private static void IgnoresWhatASwitchForgot()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/a.json", IdA)
+                    .Script("scripts/shared.json", IdB));
+                string a = SyncOutput + "/scripts/a.asset";
+                string aGuid = AssetDatabase.AssetPathToGUID(a);
+
+                // Another project syncs into the folder: its record forgets a, and owns shared.json's asset again
+                var other = new SyncBuild { ProjectId = OtherProjectId }.Script("scripts/shared.json", IdC)
+                    .Script("scripts/b.json", IdD);
+                var project = sync.Sync(other, out var report);
+
+                AssertEqual(aGuid, string.Join("|", project.IgnoredLeftovers),
+                    "what the switch forgot is left alone, but what the new record owns");
+                AssertEqual(0, report.Leftovers, "a switch counts nothing");
+                AssertEqual("", Describe(StoryFlowLeftovers.Find(project)), "and Clean Up offers none of it");
+                project = sync.Sync(other, out report);
+                AssertEqual(0, report.Leftovers, "nor does the next sync count it");
+                AssertTrue(File.Exists(a), "which stays where it is");
+
+                // Gone, it leaves the list: a change to nothing but the list, which the sync writes with the record
+                AssertTrue(AssetDatabase.DeleteAsset(a), "the user deletes it");
+                EditorStubs.Calls.Clear();
+                project = sync.Sync(other, out report);
+                AssertEqual(0, project.IgnoredLeftovers.Count, "an asset gone leaves the list");
+                AssertEqual(1, EditorStubs.CountCalls("SaveAssetIfDirty:" + SyncProjectAsset), "written, once");
+            }
+        }
+
+        private static void UntickedLeftoverStaysAndIsNoLongerCounted()
+        {
+            using (var sync = new SyncFixture())
+            {
+                EditorStubs.VersionControlActive = true;
+                sync.SyncBeforeTheRecord(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Script("scripts/side.json", IdB).Script("scripts/c.json", IdC));
+                var build = new SyncBuild().Script("scripts/main.json", IdA);
+                var project = sync.Sync(build, out var report);
+                AssertEqual(2, report.Leftovers, "two leftovers");
+                string side = SyncOutput + "/scripts/side.asset";
+                string c = SyncOutput + "/scripts/c.asset";
+                var leftovers = StoryFlowLeftovers.Find(project);
+
+                // Remove with side unticked: c goes, side stays and is left alone from now on
+                EditorStubs.Calls.Clear();
+                StoryFlowLeftovers.CleanUp(leftovers.FindAll(leftover => leftover.Path == c));
+                StoryFlowLeftovers.LeaveAlone(project, leftovers.FindAll(leftover => leftover.Path == side));
+
+                AssertTrue(!File.Exists(c) && File.Exists(side), "the ticked one goes and the unticked one stays");
+                AssertTrue(!Marked(side), "as it was");
+                AssertEqual(AssetDatabase.AssetPathToGUID(side), string.Join("|", project.IgnoredLeftovers),
+                    "the project leaves it alone");
+                int checkout = EditorStubs.Calls.IndexOf("MakeEditable:" + SyncProjectAsset);
+                int write = EditorStubs.Calls.IndexOf("SaveAssetIfDirty:" + SyncProjectAsset);
+                AssertTrue(checkout >= 0 && checkout < write,
+                    "written as the import writes the project, checked out first");
+                AssertEqual("", Describe(StoryFlowLeftovers.Find(project)), "Clean Up offers it no more");
+                project = sync.Sync(build, out report);
+                AssertEqual(0, report.Leftovers, "and syncs stop counting it");
+                AssertTrue(File.Exists(side) && project.IgnoredLeftovers.Count == 1, "while it stays, left alone");
+
+                // Leaving it alone again changes nothing
+                EditorStubs.Calls.Clear();
+                StoryFlowLeftovers.LeaveAlone(project, leftovers.FindAll(leftover => leftover.Path == side));
+                AssertEqual(0, EditorStubs.CountCalls("SaveAssetIfDirty:" + SyncProjectAsset), "so nothing is written");
+            }
+        }
+
+        /// <summary>Each leftover's kind and path, in order.</summary>
+        private static string Describe(List<StoryFlowLeftover> leftovers)
+        {
+            return string.Join("|", leftovers.ConvertAll(leftover => leftover.Kind + " " + leftover.Path));
+        }
+
+        /// <summary>Each leftover's path and its pair's, or none, in order.</summary>
+        private static string Pairs(List<StoryFlowLeftover> leftovers)
+        {
+            return string.Join("|",
+                leftovers.ConvertAll(leftover => leftover.Path + " -> " + (leftover.PairedWith ?? "none")));
+        }
+
+        private static StoryFlowLeftover LeftoverAt(List<StoryFlowLeftover> leftovers, string path)
+        {
+            return leftovers.Find(leftover => leftover.Path == path);
+        }
+
         // ---- Run-time helpers ----
 
         /// <summary>
@@ -3510,6 +4021,15 @@ namespace StoryFlow.Tests
             public readonly Dictionary<string, string> ScriptMedia = new Dictionary<string, string>();
 
             /// <summary>
+            /// More node ids a script holds, by its path: a script keeps its node ids when it moves, which is what
+            /// tells an older copy of it from another script.
+            /// </summary>
+            public readonly Dictionary<string, string[]> ScriptNodes = new Dictionary<string, string[]>();
+
+            /// <summary>The name each character carries, by record key, in place of its record key.</summary>
+            public readonly Dictionary<string, string> CharacterNames = new Dictionary<string, string>();
+
+            /// <summary>
             /// A script whose start leads to a line showing line, or to a Run Script of the path runs.
             /// </summary>
             public SyncBuild Script(string path, string id, string line = null, string runs = null)
@@ -3519,10 +4039,24 @@ namespace StoryFlow.Tests
                 return this;
             }
 
+            /// <summary>The script at path holds nodes with these ids too.</summary>
+            public SyncBuild Nodes(string path, params string[] ids)
+            {
+                ScriptNodes[path] = ids;
+                return this;
+            }
+
             public SyncBuild Character(string id, string key, int? coins = null)
             {
                 Characters.Add((id, key));
                 if (coins != null) CharacterCoins[key] = coins.Value;
+                return this;
+            }
+
+            /// <summary>The character at key carries name.</summary>
+            public SyncBuild Named(string key, string name)
+            {
+                CharacterNames[key] = name;
                 return this;
             }
 
@@ -3616,6 +4150,11 @@ namespace StoryFlow.Tests
                             }
                         };
                     }
+                    if (ScriptNodes.TryGetValue(path, out var nodeIds))
+                    {
+                        foreach (string nodeId in nodeIds)
+                            ((JObject)script["nodes"])[nodeId] = new JObject { ["type"] = "end", ["id"] = nodeId };
+                    }
                     Write(folder, path, script.ToString());
                 }
 
@@ -3631,7 +4170,11 @@ namespace StoryFlow.Tests
                             ["id"] = "var_coins", ["name"] = "Coins", ["type"] = "integer", ["value"] = coins
                         };
                     }
-                    characters[key] = new JObject { ["name"] = key, ["variables"] = variables };
+                    characters[key] = new JObject
+                    {
+                        ["name"] = CharacterNames.TryGetValue(key, out string name) ? name : key,
+                        ["variables"] = variables
+                    };
                     index[id] = key;
                 }
                 foreach (string key in UnindexedCharacters)
@@ -3728,6 +4271,17 @@ namespace StoryFlow.Tests
                 string folder = Path.Combine(Root, "build");
                 build.WriteTo(folder);
                 return StoryFlowImporter.ImportProject(folder, outputPath, out report, force);
+            }
+
+            /// <summary>
+            /// Syncs the build as every import did before the ownership record: as a build of an older StoryFlow
+            /// Editor, which lists no contents, so the sync adds and updates assets and attributes none. What it made
+            /// that a later build drops stays behind, a leftover.
+            /// </summary>
+            public StoryFlowProjectAsset SyncBeforeTheRecord(SyncBuild build)
+            {
+                build.ListsContents = false;
+                return Sync(build);
             }
 
             /// <summary>The user's scene holds the asset at path, by its GUID.</summary>

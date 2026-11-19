@@ -1230,6 +1230,47 @@ namespace StoryFlow.Editor
             return true;
         }
 
+        /// <summary>
+        /// Gives taker, the asset at assetPath, every serialized field of current, an asset of its type: an older
+        /// copy taking the place of its item's current copy (Clean Up Leftovers), so whatever holds the older copy's
+        /// GUID gets the current content. Its certified hash comes with the content it certifies, so the next sync
+        /// finds it up to date. Written as every imported asset is, with whether it may be written settled first:
+        /// false, and the asset as it was, when its file is read-only or version control won't check it out. A save
+        /// that fails is in report and leaves the asset dirty and uncertified, as CommitAsset leaves one, for the next
+        /// sync to write.
+        /// </summary>
+        internal static bool TakeContent(UnityEngine.Object current, UnityEngine.Object taker, string assetPath,
+            StoryFlowImportReport report)
+        {
+            if (!TryMakeAssetWritable(assetPath, report)) return false;
+            EditorUtility.CopySerialized(current, taker);
+            // Its own file's name, where the copy brought current's
+            taker.name = Path.GetFileNameWithoutExtension(assetPath);
+            // What it built from its old content this session, which no OnEnable will drop
+            if (taker is StoryFlowScriptAsset script) script.InvalidateRuntimeData();
+            EditorUtility.SetDirty(taker);
+            if (!TrySaveAsset(taker, assetPath, report))
+            {
+                if (taker is StoryFlowScriptAsset unsavedScript)
+                    unsavedScript.ImportedSourceHash = string.Empty;
+                else if (taker is StoryFlowCharacterAsset unsavedCharacter)
+                    unsavedCharacter.ImportedSourceHash = string.Empty;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Writes the project asset at assetPath, which Clean Up Leftovers changed outside an import: the assets it
+        /// lists or the leftovers it leaves alone. Written as every imported asset is (CommitAsset), its certified
+        /// hash cleared: only an import can certify a project asset, so the next sync writes it again.
+        /// </summary>
+        internal static void WriteProjectAsset(StoryFlowProjectAsset project, string assetPath,
+            StoryFlowImportReport report)
+        {
+            CommitAsset(project, assetPath, project.ImportedSourceHash, string.Empty, false,
+                hash => project.ImportedSourceHash = hash, report);
+        }
+
         // ================================================================
         // Character Import
         // ================================================================
@@ -2873,9 +2914,10 @@ namespace StoryFlow.Editor
 
             AppendResolvedAssets(sb, asset.ResolvedAssetEntries);
 
-            // The ownership record, which a sync writes after its removals: a sync that changed
-            // nothing but the record must not compare equal and skip its write. Left out until
-            // the first reconciling sync, so a project that never reconciled certifies as before.
+            // The ownership record, which a sync writes after its removals, with the leftovers it
+            // leaves alone: a sync that changed nothing but the record must not compare equal and
+            // skip its write. Left out until the first reconciling sync, so a project that never
+            // reconciled certifies as before.
             if (asset.RecordVersion != 0)
             {
                 sb.Append("\n#record=").Append(asset.RecordVersion)
@@ -2890,6 +2932,8 @@ namespace StoryFlow.Editor
                     sb.Append("\n#scriptAlias=").Append(alias.From).Append('|').Append(alias.To);
                 foreach (var alias in asset.CharacterAliases)
                     sb.Append("\n#characterAlias=").Append(alias.From).Append('|').Append(alias.To);
+                foreach (string guid in asset.IgnoredLeftovers)
+                    sb.Append("\n#ignoredLeftover=").Append(guid);
             }
 
             sb.Append(ParseSchemaToken());

@@ -391,6 +391,21 @@ namespace StoryFlow.Data
         public void SetRemovedFromStoryFlowEditor(bool removed) => removedFromStoryFlowEditor = removed;
 
         /// <summary>
+        /// Drops every cache built over the serialized data, so the next read builds it again from that data. For the
+        /// editor's Clean Up Leftovers, which gives an older copy of a script the current one's serialized data whole
+        /// (EditorUtility.CopySerialized), past the setters above, and no OnEnable follows to drop the old caches.
+        /// </summary>
+        public void InvalidateRuntimeData()
+        {
+            _nodes = null;
+            _variables = null;
+            _strings = null;
+            _assets = null;
+            _indicesBuilt = false;
+            _resolvedAssets = null;
+        }
+
+        /// <summary>
         /// Empties the resolved-asset pool and invalidates the runtime cache. Used by the
         /// importer to rebuild the pool from scratch each import. Clearing the serialized list
         /// alone would leave the [NonSerialized] cache stale until the next OnEnable.

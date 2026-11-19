@@ -124,7 +124,10 @@ namespace StoryFlow.Editor
         /// </summary>
         public bool ReasonAlreadyShown { get; internal set; }
 
-        /// <summary>Assets earlier syncs left behind that the ownership record does not list.</summary>
+        /// <summary>
+        /// Assets earlier syncs left behind that the ownership record does not list (StoryFlowLeftovers). When there
+        /// are any, Summarize and the console name the command that cleans them up.
+        /// </summary>
         public int Leftovers { get; internal set; }
 
         /// <summary>
@@ -199,8 +202,9 @@ namespace StoryFlow.Editor
         /// "12 written, 40 up to date, 2 failed" — the line every caller appends to its own
         /// message so no log claims an unqualified success while files are still stale. What the
         /// sync moved, removed, kept, released and aliased follows when there is any ("12 written,
-        /// 40 up to date, 0 failed, 2 moved, 1 kept"), and "nothing moved or removed" when it did
-        /// not reconcile; the lines themselves are in ReconcileLines.
+        /// 40 up to date, 0 failed, 2 moved, 1 kept"), then the leftovers with the command that
+        /// cleans them up, and "nothing moved or removed" when it did not reconcile; the lines
+        /// themselves are in ReconcileLines.
         /// </summary>
         public string Summarize()
         {
@@ -208,7 +212,8 @@ namespace StoryFlow.Editor
                              Counted(Moved.Count, "moved") + Counted(Removed.Count, "removed") +
                              Counted(Kept.Count, "kept") + Counted(Released.Count, "released") +
                              Counted(Aliased.Count, "aliased") +
-                             Counted(Leftovers, Leftovers == 1 ? "leftover" : "leftovers");
+                             Counted(Leftovers, (Leftovers == 1 ? "leftover" : "leftovers") + " to review in " +
+                                                StoryFlowLeftovers.Command);
             if (NotReconciledReason != null && !ReasonAlreadyShown)
                 summary += ", nothing moved or removed";
             return summary;

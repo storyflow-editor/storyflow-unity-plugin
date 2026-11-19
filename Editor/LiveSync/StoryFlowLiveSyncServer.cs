@@ -76,7 +76,7 @@ namespace StoryFlow.Editor
         // --- EditorPrefs keys ---
         private const string PrefKeyWasConnected = "StoryFlow_LiveSync_WasConnected";
         private const string PrefKeyPort = "StoryFlow_LiveSync_Port";
-        private const string PrefKeyOutputPath = "StoryFlow_LiveSync_OutputPath";
+        internal const string PrefKeyOutputPath = "StoryFlow_LiveSync_OutputPath";
 
         private void OnEnable()
         {

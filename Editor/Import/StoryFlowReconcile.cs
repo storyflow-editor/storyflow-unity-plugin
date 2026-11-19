@@ -29,18 +29,23 @@ namespace StoryFlow.Editor
     /// AfterImport removes, one asset at a time, what the plan removes, once the import made and saved every listed
     /// script and every item of that kind, and only what nothing uses, found by one pass over the project's assets:
     /// through version control when Unity has a provider, else to the trash. While the editor plays, removals wait for
-    /// the next sync. It prunes the folders that emptied, writes the record and the aliases onto the project asset and
-    /// logs the report. An asset it keeps goes back in the record pending, and the report says why. A script deleted in
-    /// StoryFlow Editor that it keeps, whatever keeps it, is marked removed, so starting it refuses; the import clears
-    /// the mark when the script comes back. Nothing is moved or removed past a read-only file without version control
-    /// or an asset modification processor's refusal.
+    /// the next sync. It prunes the folders that emptied, writes the record and the aliases onto the project asset,
+    /// counts what imports from before the record left (StoryFlowLeftovers) and logs the report. An asset it keeps goes
+    /// back in the record pending, and the report says why. A script deleted in StoryFlow Editor that it keeps,
+    /// whatever keeps it, is marked removed, so starting it refuses; the import clears the mark when the script comes
+    /// back. Nothing is moved or removed past a read-only file without version control or an asset modification
+    /// processor's refusal.
     /// </summary>
     internal sealed class StoryFlowReconcile
     {
         /// <summary>Set once this editor session has logged that a newer StoryFlow Editor enables cleanup.</summary>
         private const string OlderEditorNoteKey = "StoryFlow.Reconcile.OlderEditorNoteLogged";
 
-        private const string RefusedRemoval = "Unity refused to remove it";
+        internal const string RefusedRemoval = "Unity refused to remove it";
+
+        /// <summary>What a kept script's line adds when its removed mark could not be written.</summary>
+        internal const string NotMarked =
+            " Its file could not be written, so starting it still plays its old content instead of refusing.";
 
         private readonly string _buildDirectory;
         private readonly string _outputPath;
@@ -242,8 +247,9 @@ namespace StoryFlow.Editor
         }
 
         /// <summary>
-        /// After the import has saved what it made: remove, prune, write the record onto project and log the report.
-        /// True when the record changed: the caller writes the project asset again then.
+        /// After the import has saved what it made: remove, prune, write the record onto project, count the leftovers
+        /// earlier imports left (StoryFlowLeftovers) and log the report. True when the record changed: the caller
+        /// writes the project asset again then.
         /// </summary>
         public bool AfterImport(StoryFlowProjectAsset project)
         {
@@ -260,7 +266,7 @@ namespace StoryFlow.Editor
                     }
                     Remove();
                     MarkKeptDeletedScripts();
-                    PruneFolders();
+                    PruneFolders(_touchedFolders, _outputPath);
                     foreach (var entry in _plan.Releases)
                     {
                         _report.Released.Add($"Released {AssetDatabase.GUIDToAssetPath(entry.Guid)}: it is outside " +
@@ -270,6 +276,8 @@ namespace StoryFlow.Editor
                 changed = WriteRecord(project);
                 AliasLines(_plan.ScriptAliases, _previousScriptAliases, "script path");
                 AliasLines(_plan.CharacterAliases, _previousCharacterAliases, "character key");
+                // Once the record lists what this sync keeps
+                if (!_plan.SwitchedProject) _report.Leftovers = StoryFlowLeftovers.Count(project, _outputPath);
             }
             LogReport();
             return changed;
@@ -471,7 +479,7 @@ namespace StoryFlow.Editor
                     {
                         RefuseMove(move, reason);
                     }
-                    else if (MoveTo(move.From, move.To, out reason))
+                    else if (MoveTo(move.From, move.To, _buildAssetPaths, out reason))
                     {
                         _report.Moved.Add($"Moved {move.OriginalPath} to {move.To}.");
                         Touch(move.OriginalPath);
@@ -494,8 +502,9 @@ namespace StoryFlow.Editor
                     int index = Math.Max(awaited, 0);
                     var move = pending[index];
                     string reason = "it waits on a move that never comes";
-                    string temporary = awaited < 0 ? null : FreePathBeside(move.OriginalPath, "_Moving");
-                    if (temporary != null && MoveTo(move.From, temporary, out reason))
+                    string temporary =
+                        awaited < 0 ? null : FreePathBeside(move.OriginalPath, "_Moving", _buildAssetPaths);
+                    if (temporary != null && MoveTo(move.From, temporary, _buildAssetPaths, out reason))
                     {
                         move.From = temporary;
                     }
@@ -560,7 +569,12 @@ namespace StoryFlow.Editor
         private void MoveAside(Move aside)
         {
             string reason = ReadOnlyRefusal(aside.From);
-            if (reason == null && MoveTo(aside.From, FreePathBeside(aside.From, "_Replaced"), out reason)) return;
+            if (reason == null &&
+                MoveTo(aside.From, FreePathBeside(aside.From, "_Replaced", _buildAssetPaths), _buildAssetPaths,
+                    out reason))
+            {
+                return;
+            }
             _unmovable.Add((aside.CandidateIndex, aside.From, reason));
         }
 
@@ -578,7 +592,7 @@ namespace StoryFlow.Editor
                 string path = AssetPathOf(entry);
                 if (path != null) own.Add(path);
             }
-            var users = UsersOf(_unmovable.ConvertAll(item => item.Path), own);
+            var users = UsersOf(_unmovable.ConvertAll(item => item.Path), _projectAssetPath, own);
             foreach (var (index, path, reason) in _unmovable)
             {
                 var candidate = _candidates[index];
@@ -604,15 +618,15 @@ namespace StoryFlow.Editor
 
         /// <summary>
         /// Moves the asset at from to to through the AssetDatabase, which keeps its GUID and .meta: validated first,
-        /// the destination's folder made, and a change of case alone through a temporary name. What is there afterwards
-        /// decides, since an asset modification processor may refuse the move or make it itself.
+        /// the destination's folder made, and a change of case alone through a temporary name, none of reserved. What
+        /// is there afterwards decides, since an asset modification processor may refuse the move or make it itself.
         /// </summary>
-        private bool MoveTo(string from, string to, out string reason)
+        internal static bool MoveTo(string from, string to, ICollection<string> reserved, out string reason)
         {
             if (SamePath(from, to) && !string.Equals(from, to, StringComparison.Ordinal))
             {
-                string temporary = FreePathBeside(from, "_Moving");
-                return MoveTo(from, temporary, out reason) && MoveTo(temporary, to, out reason);
+                string temporary = FreePathBeside(from, "_Moving", reserved);
+                return MoveTo(from, temporary, reserved, out reason) && MoveTo(temporary, to, reserved, out reason);
             }
             StoryFlowImporter.EnsureDirectory(StoryFlowImporter.AssetParentFolder(to));
             string guid = AssetDatabase.AssetPathToGUID(from);
@@ -627,8 +641,10 @@ namespace StoryFlow.Editor
             return false;
         }
 
-        /// <summary>A free path beside path, its name with suffix, that no item of the build is made into.</summary>
-        private string FreePathBeside(string path, string suffix)
+        /// <summary>
+        /// A free path beside path, its name with suffix, none of reserved: the paths the build's items are made at.
+        /// </summary>
+        internal static string FreePathBeside(string path, string suffix, ICollection<string> reserved)
         {
             string folder = StoryFlowImporter.AssetParentFolder(path);
             string name = Path.GetFileNameWithoutExtension(path);
@@ -637,7 +653,7 @@ namespace StoryFlow.Editor
             {
                 string free = StoryFlowImporter.CombineAssetPath(folder,
                     name + suffix + (number == 1 ? "" : number.ToString(CultureInfo.InvariantCulture)) + extension);
-                if (!File.Exists(free) && !Directory.Exists(free) && !_buildAssetPaths.Contains(free)) return free;
+                if (!File.Exists(free) && !Directory.Exists(free) && !reserved.Contains(free)) return free;
             }
         }
 
@@ -738,35 +754,66 @@ namespace StoryFlow.Editor
                 ordered.AddRange(removable.FindAll(item => item.Candidate.Entry.Kind == kind));
 
             bool playing = EditorApplication.isPlayingOrWillChangePlaymode;
-            var users = playing ? null : UsersOf(ordered.ConvertAll(item => item.Path), _importedAssets.Keys);
+            var paths = ordered.ConvertAll(item => item.Path);
+            var users = playing ? null : UsersOf(paths, _projectAssetPath, _importedAssets.Keys);
             var unclean = playing ? null : UncleanImport();
-            var removed = new List<(Candidate Candidate, string Path)>();
+            var kept = new Dictionary<int, string>();
+            var removed = RemoveEach(paths, (index, removedPaths) =>
+            {
+                if (playing) return "the editor is in Play Mode, so removals wait for the next sync";
+                string blocker = unclean[ordered[index].Candidate.Entry.Kind];
+                if (blocker != null) return blocker;
+                // What this sync removed already is no use
+                var stillUsing = users[paths[index]].FindAll(user => !removedPaths.Contains(user));
+                return stillUsing.Count > 0 ? StillUse(stillUsing) : null;
+            }, kept);
+
+            for (int index = 0; index < ordered.Count; index++)
+            {
+                var (candidate, path) = ordered[index];
+                if (kept.TryGetValue(index, out string blocker))
+                {
+                    Keep(candidate, path, blocker);
+                }
+                else if (removed.Contains(index))
+                {
+                    _report.Removed.Add(candidate.MoveRefusal == null
+                        ? $"Removed {path}: {candidate.Why}."
+                        : $"Removed {path}: {candidate.Why}, where the sync could not move it because " +
+                          $"{candidate.MoveRefusal}.");
+                    Touch(path);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Removes in turn each asset at paths that blockerOf lets go, one at a time inside one asset editing scope,
+        /// and never past a read-only file without version control. blockerOf(index, removed) is asked in order, with
+        /// the paths removed so far: null to remove the asset at paths[index], else why it stays. One gone by then,
+        /// with an earlier one, is passed over. What is left once the scope has closed decides, not the call: Unity
+        /// may finish a removal only then. Gives the indexes removed, and kept gets why each other one stays.
+        /// </summary>
+        internal static HashSet<int> RemoveEach(List<string> paths, Func<int, ICollection<string>, string> blockerOf,
+            Dictionary<int, string> kept)
+        {
+            var tried = new List<int>();
             var removedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             AssetDatabase.StartAssetEditing();
             try
             {
-                foreach (var (candidate, listed) in ordered)
+                for (int index = 0; index < paths.Count; index++)
                 {
-                    // Gone with an earlier candidate: nothing to remove.
-                    string path = AssetPathOf(candidate.Entry);
-                    if (path == null) continue;
-                    string blocker = playing
-                        ? "the editor is in Play Mode, so removals wait for the next sync"
-                        : unclean[candidate.Entry.Kind];
-                    if (blocker == null)
-                    {
-                        // What this sync removed already is no use
-                        var stillUsing = users[listed].FindAll(user => !removedPaths.Contains(user));
-                        if (stillUsing.Count > 0) blocker = StillUse(stillUsing);
-                    }
-                    if (blocker == null) blocker = ReadOnlyRefusal(path);
+                    string path = paths[index];
+                    // Gone with an earlier one: nothing to remove
+                    if (AssetDatabase.AssetPathToGUID(path).Length == 0 || !File.Exists(path)) continue;
+                    string blocker = blockerOf(index, removedPaths) ?? ReadOnlyRefusal(path);
                     if (blocker == null && !RemoveAsset(path)) blocker = RefusedRemoval;
                     if (blocker != null)
                     {
-                        Keep(candidate, path, blocker);
+                        kept[index] = blocker;
                         continue;
                     }
-                    removed.Add((candidate, path));
+                    tried.Add(index);
                     removedPaths.Add(path);
                 }
             }
@@ -775,20 +822,13 @@ namespace StoryFlow.Editor
                 AssetDatabase.StopAssetEditing();
             }
 
-            // What is left once the scope has closed decides, not the call: Unity may finish a removal only then.
-            foreach (var (candidate, path) in removed)
+            var removed = new HashSet<int>();
+            foreach (int index in tried)
             {
-                if (File.Exists(path))
-                {
-                    Keep(candidate, path, RefusedRemoval);
-                    continue;
-                }
-                _report.Removed.Add(candidate.MoveRefusal == null
-                    ? $"Removed {path}: {candidate.Why}."
-                    : $"Removed {path}: {candidate.Why}, where the sync could not move it because " +
-                      $"{candidate.MoveRefusal}.");
-                Touch(path);
+                if (File.Exists(paths[index])) kept[index] = RefusedRemoval;
+                else removed.Add(index);
             }
+            return removed;
         }
 
         /// <summary>
@@ -885,27 +925,25 @@ namespace StoryFlow.Editor
                 if (path == null || StoryFlowImporter.MarkRemovedFromStoryFlowEditor(path, _report)) continue;
                 string listed = "Kept " + path + ": ";
                 int line = _report.Kept.FindIndex(kept => kept.StartsWith(listed, StringComparison.Ordinal));
-                if (line >= 0)
-                {
-                    _report.Kept[line] += " Its file could not be written, so starting it still plays its old " +
-                                          "content instead of refusing.";
-                }
+                if (line >= 0) _report.Kept[line] += NotMarked;
             }
         }
 
         /// <summary>
-        /// Bottom up, each folder in the output folder that held an asset this sync moved or removed, and is now empty
-        /// of every file: never the output folder itself, and never past a read-only .meta without version control.
+        /// Bottom up, each of the touched folders in the output folder outputPath, which held an asset that was moved
+        /// or removed, once empty of every file, and each emptied folder above it: never the output folder itself, and
+        /// never past a read-only .meta without version control.
         /// </summary>
-        private void PruneFolders()
+        internal static void PruneFolders(List<string> touched, string outputPath)
         {
-            _touchedFolders.Sort((a, b) => b.Length.CompareTo(a.Length));
+            touched.Sort((a, b) => b.Length.CompareTo(a.Length));
             var pruned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string touched in _touchedFolders)
+            foreach (string start in touched)
             {
-                for (string folder = touched;
-                     IsInFolder(folder) && !pruned.Contains(folder) && AssetDatabase.IsValidFolder(folder) &&
-                     Directory.Exists(folder) && Directory.GetFileSystemEntries(folder).Length == 0;
+                for (string folder = start;
+                     IsInFolder(folder, outputPath) && !pruned.Contains(folder) &&
+                     AssetDatabase.IsValidFolder(folder) && Directory.Exists(folder) &&
+                     Directory.GetFileSystemEntries(folder).Length == 0;
                      folder = StoryFlowImporter.AssetParentFolder(folder))
                 {
                     if (ReadOnlyRefusal(folder) != null || !AssetDatabase.DeleteAsset(folder)) break;
@@ -916,7 +954,9 @@ namespace StoryFlow.Editor
 
         /// <summary>
         /// The record after this sync: the plan's entries with the asset each item has now and every owned asset the
-        /// sync kept, pending. True when it differs from what the sync found.
+        /// sync kept, pending. After a switch to another project, what the previous project's record held is left alone
+        /// by Clean Up Leftovers from now on (IgnoredLeftovers), and that list forgets what the record owns again or is
+        /// gone. True when the record or that list differs from what the sync found.
         /// </summary>
         private bool WriteRecord(StoryFlowProjectAsset project)
         {
@@ -957,7 +997,19 @@ namespace StoryFlow.Editor
             project.SyncedProjectId = _build.ProjectId;
             project.LastReconciledExport = _build.Modified;
             project.RecordVersion = 1;
-            return changed;
+
+            // The previous project's assets stay where they are, and this project never offers them as its leftovers
+            int ignored = project.IgnoredLeftovers.Count;
+            if (_plan.SwitchedProject)
+            {
+                foreach (var entry in _previousEntries)
+                {
+                    if (!string.IsNullOrEmpty(entry.Guid) && !project.IgnoredLeftovers.Contains(entry.Guid))
+                        project.IgnoredLeftovers.Add(entry.Guid);
+                }
+            }
+            bool dropped = StoryFlowLeftovers.DropStaleIgnored(project);
+            return changed || dropped || project.IgnoredLeftovers.Count != ignored;
         }
 
         private void AliasLines(List<StoryFlowProjectAsset.PathAlias> aliases,
@@ -997,21 +1049,24 @@ namespace StoryFlow.Editor
                 foreach (string line in lines) Debug.Log("[StoryFlow] " + line);
             }
             foreach (string line in _report.Kept) Debug.LogWarning("[StoryFlow] " + line);
+            if (_report.Leftovers > 0)
+                Debug.Log("[StoryFlow] " + StoryFlowLeftovers.Note(_report.Leftovers, _outputPath));
         }
 
         // ---- Shared ----
 
         /// <summary>
         /// What uses each of targets: one pass over the project's assets, scenes and prefabs, each asked for what it
-        /// holds directly. StoryFlow's own assets are no use: the project asset and own.
+        /// holds directly. StoryFlow's own assets are no use: the project asset at projectAssetPath and own.
         /// </summary>
-        private Dictionary<string, List<string>> UsersOf(List<string> targets, ICollection<string> own)
+        internal static Dictionary<string, List<string>> UsersOf(List<string> targets, string projectAssetPath,
+            ICollection<string> own)
         {
             var users = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (string target in targets) users[target] = new List<string>();
             foreach (string path in AssetDatabase.GetAllAssetPaths())
             {
-                if (!path.StartsWith("Assets/", StringComparison.Ordinal) || SamePath(path, _projectAssetPath) ||
+                if (!path.StartsWith("Assets/", StringComparison.Ordinal) || SamePath(path, projectAssetPath) ||
                     own.Contains(path) || AssetDatabase.IsValidFolder(path))
                 {
                     continue;
@@ -1029,7 +1084,7 @@ namespace StoryFlow.Editor
         /// to check it out. Such a file is nearly always owned by version control Unity is not driving, so it is never
         /// forced. Null when it may be.
         /// </summary>
-        private static string ReadOnlyRefusal(string path)
+        internal static string ReadOnlyRefusal(string path)
         {
             return !StoryFlowImporter.HasActiveVersionControl() &&
                    (StoryFlowImporter.IsReadOnlyOnDisk(path) || StoryFlowImporter.IsReadOnlyOnDisk(path + ".meta"))
@@ -1094,8 +1149,13 @@ namespace StoryFlow.Editor
         /// <summary>True for a path in the output folder, not the folder itself and not the project asset.</summary>
         private bool IsInFolder(string path)
         {
-            return path.StartsWith(_outputPath + "/", StringComparison.OrdinalIgnoreCase) &&
-                   !SamePath(path, _projectAssetPath);
+            return IsInFolder(path, _outputPath) && !SamePath(path, _projectAssetPath);
+        }
+
+        /// <summary>True for a path in the folder outputPath, not the folder itself.</summary>
+        private static bool IsInFolder(string path, string outputPath)
+        {
+            return path.StartsWith(outputPath + "/", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>Where the entry's asset is now, by its GUID, or null when no asset of its kind is there.</summary>
@@ -1148,18 +1208,20 @@ namespace StoryFlow.Editor
         /// <summary>
         /// True when two asset paths name the same file: Unity's paths ignore case on the file systems it runs on most.
         /// </summary>
-        private static bool SamePath(string a, string b)
+        internal static bool SamePath(string a, string b)
         {
             return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>"A still uses it", "A and B still use it", "A, B and C still use it".</summary>
-        private static string StillUse(List<string> users)
+        /// <summary>
+        /// "A still uses it", "A and B still use it", "A, B and C still use it", with what in place of "it" when given.
+        /// </summary>
+        internal static string StillUse(List<string> users, string what = "it")
         {
             string names = users.Count == 1
                 ? users[0]
                 : string.Join(", ", users.GetRange(0, users.Count - 1)) + " and " + users[users.Count - 1];
-            return names + (users.Count == 1 ? " still uses it" : " still use it");
+            return names + (users.Count == 1 ? " still uses " : " still use ") + what;
         }
 
         private static bool SameEntries(List<StoryFlowOwnedEntry> a, List<StoryFlowOwnedEntry> b)
@@ -1197,7 +1259,7 @@ namespace StoryFlow.Editor
         }
 
         /// <summary>A copy of the entry: every field of it, so a field added to the entry belongs here too.</summary>
-        private static StoryFlowOwnedEntry Copy(StoryFlowOwnedEntry entry)
+        internal static StoryFlowOwnedEntry Copy(StoryFlowOwnedEntry entry)
         {
             return new StoryFlowOwnedEntry
             {
