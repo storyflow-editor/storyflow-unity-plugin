@@ -472,10 +472,15 @@ namespace StoryFlow.Data
         {
             if (Scripts.TryGetValue(path, out var asset)) return asset;
 
-            var moved = ScriptAliases.Find(alias => alias.From == path);
-            if (moved == null || !Scripts.TryGetValue(moved.To, out asset)) return null;
-            WarnMovedOnce("Script", path, moved.To);
-            return asset;
+            // A loop, not Find: game code polls this, and a lambda capturing path allocates on every call, a hit too
+            foreach (var alias in ScriptAliases)
+            {
+                if (alias.From != path) continue;
+                if (!Scripts.TryGetValue(alias.To, out asset)) return null;
+                WarnMovedOnce("Script", path, alias.To);
+                return asset;
+            }
+            return null;
         }
 
         public StoryFlowVariable GetGlobalVariable(string id)
@@ -492,23 +497,27 @@ namespace StoryFlow.Data
         {
             if (Characters.TryGetValue(normalizedPath, out var asset)) return asset;
 
-            string moved = MovedCharacterKey(normalizedPath, Characters.ContainsKey);
+            string moved = MovedCharacterKey(normalizedPath, Characters);
             return moved != null ? Characters[moved] : null;
         }
 
         /// <summary>
         /// The key a character has now for key, one it had before it moved or was renamed in StoryFlow Editor
         /// (<see cref="CharacterAliases"/>), with a warning naming both once a game run. Null when no character moved
-        /// from key, or when a character has key itself: a real character always wins. holdsCharacter tells the keys
-        /// that hold one.
+        /// from key, or when a character has key itself: a real character always wins. characters is the table the
+        /// caller looks in, keyed as Characters is.
         /// </summary>
-        internal string MovedCharacterKey(string key, Predicate<string> holdsCharacter)
+        internal string MovedCharacterKey<T>(string key, Dictionary<string, T> characters)
         {
-            if (holdsCharacter(key)) return null;
-            var moved = CharacterAliases.Find(alias => alias.From == key);
-            if (moved == null || !holdsCharacter(moved.To)) return null;
-            WarnMovedOnce("Character", key, moved.To);
-            return moved.To;
+            if (characters.ContainsKey(key)) return null;
+            foreach (var alias in CharacterAliases)
+            {
+                if (alias.From != key) continue;
+                if (!characters.ContainsKey(alias.To)) return null;
+                WarnMovedOnce("Character", key, alias.To);
+                return alias.To;
+            }
+            return null;
         }
 
         /// <summary>

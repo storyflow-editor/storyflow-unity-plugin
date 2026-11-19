@@ -1,8 +1,10 @@
+using System.Collections.Generic;
 using StoryFlow.Data;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace StoryFlow.Editor
 {
@@ -45,6 +47,29 @@ namespace StoryFlow.Editor
                 "dialogue will fail at runtime with \"no StoryFlow project found\". Fix: open " +
                 "Edit > Project Settings > StoryFlow and assign Default Project (or re-import your " +
                 "StoryFlow project, which assigns it automatically).");
+        }
+    }
+
+    /// <summary>
+    /// Logs an error at build time for each StoryFlow component of a scene the build takes whose Script names a script
+    /// asset deleted since it was assigned (StoryFlowMissingScripts): a build writes such a reference as none, so the
+    /// player would play the project's startup script in its place. It only reports: the build goes on and the player
+    /// behaves as before. Unity also calls it with no report while entering Play Mode, where it does nothing, since
+    /// starting such a component reports it there.
+    /// </summary>
+    public class StoryFlowSceneBuildCheck : IProcessSceneWithReport
+    {
+        public int callbackOrder => 0;
+
+        public void OnProcessScene(Scene scene, BuildReport report)
+        {
+            if (report == null) return;
+
+            var components = new List<StoryFlowComponent>();
+            foreach (var root in scene.GetRootGameObjects())
+                components.AddRange(root.GetComponentsInChildren<StoryFlowComponent>(true));
+            foreach (string error in StoryFlowMissingScripts.BuildErrors(scene.path, components))
+                Debug.LogError(error);
         }
     }
 }

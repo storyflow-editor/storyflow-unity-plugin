@@ -93,12 +93,15 @@ namespace StoryFlow.Tests
             Run(nameof(EveryKeptDeletedScriptIsMarked), EveryKeptDeletedScriptIsMarked);
             Run(nameof(DeletedScriptKeptWhilePlayingIsMarked), DeletedScriptKeptWhilePlayingIsMarked);
             Run(nameof(DeletedScriptKeptBeforeTheImportIsMarked), DeletedScriptKeptBeforeTheImportIsMarked);
+            Run(nameof(KeptMarkSurvivesARefusedRewrite), KeptMarkSurvivesARefusedRewrite);
             Run(nameof(RestoredScriptClearsMark), RestoredScriptClearsMark);
             Run(nameof(MissingScriptLogsInsteadOfStartup), MissingScriptLogsInsteadOfStartup);
+            Run(nameof(MissingScriptIsReportedAtBuildTime), MissingScriptIsReportedAtBuildTime);
             Run(nameof(OldPathStartsMovedScript), OldPathStartsMovedScript);
             Run(nameof(RealScriptWinsOverAnAlias), RealScriptWinsOverAnAlias);
             Run(nameof(OldCharacterPathFindsMovedCharacter), OldCharacterPathFindsMovedCharacter);
             Run(nameof(RealCharacterWinsOverAnAlias), RealCharacterWinsOverAnAlias);
+            Run(nameof(LookupsByPathAllocateNothingOnAHit), LookupsByPathAllocateNothingOnAHit);
             Run(nameof(SaveWithOldCharacterKeyLoads), SaveWithOldCharacterKeyLoads);
             Run(nameof(SaveWithOldAndNewKeyLoadsTheNewOne), SaveWithOldAndNewKeyLoadsTheNewOne);
             Run(nameof(SavedKeysMovingToOneCharacterStayPut), SavedKeysMovingToOneCharacterStayPut);
@@ -2816,6 +2819,55 @@ namespace StoryFlow.Tests
             }
         }
 
+        private static void KeptMarkSurvivesARefusedRewrite()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA)
+                    .Script("scripts/side.json", IdB));
+                string side = SyncOutput + "/scripts/side.asset";
+                var script = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(side);
+                sync.UserSceneUses(side);
+                var deleted = new SyncBuild().Script("scripts/main.json", IdA);
+                sync.Sync(deleted);
+                AssertTrue(script.RemovedFromStoryFlowEditor, "a deleted script still used is kept marked");
+                string Note(StoryFlowImportReport report) => report.Kept.Find(line =>
+                    line.StartsWith("Kept " + side + ": ", StringComparison.Ordinal) &&
+                    line.EndsWith(NotMarked, StringComparison.Ordinal));
+
+                // A plugin upgrade that changes how scripts are parsed rewrites what the import parses: nothing of a
+                // kept asset
+                EditorStubs.Calls.Clear();
+                StoryFlowImporter.ParseSchemaVersionForTests = "test-next";
+                try
+                {
+                    sync.Sync(deleted);
+                }
+                finally
+                {
+                    StoryFlowImporter.ParseSchemaVersionForTests = null;
+                }
+                AssertEqual(0, EditorStubs.CountCalls("SaveAssetIfDirty:" + side),
+                    "a new parse schema leaves it alone");
+
+                // A forced import rewrites the kept asset too, whose file is read-only now with no version control
+                SetReadOnly(side, true);
+                sync.Sync(deleted, SyncOutput, out var report, force: true);
+                AssertTrue(script.RemovedFromStoryFlowEditor && IsReadOnly(side),
+                    "the refused rewrite leaves the mark its file holds and the file as it was");
+                AssertEqual(null, Note(report), "its line does not say the mark could not be set");
+                AssertTrue(!report.HasFailures, "and the import has no failure: " + string.Join("|", report.Failures));
+
+                // A save that fails once the asset is dirty: a later Save Project must write the mark, not take it off
+                SetReadOnly(side, false);
+                EditorStubs.WriteFailurePaths.Add(side);
+                sync.Sync(deleted, SyncOutput, out report, force: true);
+                AssertTrue(EditorUtility.IsDirty(script) && script.RemovedFromStoryFlowEditor,
+                    "a failed save leaves the asset dirty and still marked");
+                AssertEqual(null, Note(report), "and its line as it was");
+            }
+        }
+
         /// <summary>True when the script asset at path holds the removed mark.</summary>
         private static bool Marked(string path)
         {
@@ -2917,6 +2969,28 @@ namespace StoryFlow.Tests
                     ClearManager();
                 }
             }
+        }
+
+        private static void MissingScriptIsReportedAtBuildTime()
+        {
+            // A player build writes a reference to a missing asset as none, so only the editor can still tell
+            var gone = ScriptableObject.CreateInstance<StoryFlowScriptAsset>();
+            gone.GoneForTests();
+            var standIn = ScriptableObject.CreateInstance<StoryFlowScriptAsset>();
+            standIn.GoneForTests(unassignedField: true);
+            var guard = Holder("NPCs/Guard");
+            guard.Script = gone;
+            var extra = Holder("Crowd/Extra");
+            extra.Script = standIn;
+            var keeper = Holder("Shop/Keeper");
+            keeper.Script = ScriptableObject.CreateInstance<StoryFlowScriptAsset>();
+
+            var errors = StoryFlowMissingScripts.BuildErrors("Assets/Scenes/Level.unity",
+                new[] { guard, Holder("Narrator"), extra, keeper });
+
+            AssertEqual("[StoryFlow] Build check, Assets/Scenes/Level.unity: NPCs/Guard has no script assigned.",
+                string.Join("|", errors),
+                "one error, for the component whose script asset is gone, naming the scene and the component's place");
         }
 
         private static void OldPathStartsMovedScript()
@@ -3099,6 +3173,46 @@ namespace StoryFlow.Tests
                         "an alias to a character no longer there finds nothing");
                     AssertEqual(0, sync.Warnings.FindAll(line => line.Contains(" moved to ")).Count,
                         "and nothing warns of a move");
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
+        private static void LookupsByPathAllocateNothingOnAHit()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Character(Hero, "characters/hero.sfc", coins: 7));
+                // An alias of each kind, which a lookup that finds its item must not go near
+                project.ScriptAliases.Add(Alias("scripts/old.json", "scripts/main.json"));
+                project.CharacterAliases.Add(Alias("characters/old.sfc", "characters/hero.sfc"));
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    // Game code polls these, so a lookup that finds its item allocates nothing
+                    long Allocated(Action lookup)
+                    {
+                        long least = long.MaxValue;
+                        for (int round = 0; round < 3; round++)
+                        {
+                            lookup();
+                            long before = GC.GetAllocatedBytesForCurrentThread();
+                            for (int call = 0; call < 100; call++) lookup();
+                            least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
+                        }
+                        return least;
+                    }
+                    AssertEqual(0L, Allocated(() => project.GetScriptByPath("scripts/main.json")),
+                        "a script found at its path");
+                    AssertEqual(0L, Allocated(() => project.GetCharacterAsset("characters/hero.sfc")),
+                        "a character's asset found at its key");
+                    AssertEqual(0L, Allocated(() => component.GetCharacter("characters/hero.sfc")),
+                        "a component's lookup by path, through the one resolution point");
                 }
                 finally
                 {
@@ -3604,12 +3718,16 @@ namespace StoryFlow.Tests
             public StoryFlowProjectAsset Sync(SyncBuild build, out StoryFlowImportReport report)
                 => Sync(build, SyncOutput, out report);
 
-            /// <summary>Syncs into the output folder as the caller names it, Assets/StoryFlow as typed.</summary>
-            public StoryFlowProjectAsset Sync(SyncBuild build, string outputPath, out StoryFlowImportReport report)
+            /// <summary>
+            /// Syncs into the output folder as the caller names it, Assets/StoryFlow as typed. force is
+            /// ImportProject's: every asset is rewritten.
+            /// </summary>
+            public StoryFlowProjectAsset Sync(SyncBuild build, string outputPath, out StoryFlowImportReport report,
+                bool force = false)
             {
                 string folder = Path.Combine(Root, "build");
                 build.WriteTo(folder);
-                return StoryFlowImporter.ImportProject(folder, outputPath, out report);
+                return StoryFlowImporter.ImportProject(folder, outputPath, out report, force);
             }
 
             /// <summary>The user's scene holds the asset at path, by its GUID.</summary>

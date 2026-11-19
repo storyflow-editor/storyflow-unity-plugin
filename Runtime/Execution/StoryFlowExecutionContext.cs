@@ -1311,10 +1311,8 @@ namespace StoryFlow.Execution
             }
 
             var key = StoryFlowPathNormalizer.NormalizeCharacterPath(idOrPath);
-            var moved = project != null && characters != null
-                ? project.MovedCharacterKey(key, characters.ContainsKey)
-                : null;
-            return moved ?? key;
+            if (project == null || characters == null || characters.ContainsKey(key)) return key;
+            return project.MovedCharacterKey(key, characters) ?? key;
         }
 
         /// <summary>

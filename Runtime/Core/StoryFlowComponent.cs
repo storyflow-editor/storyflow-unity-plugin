@@ -212,14 +212,12 @@ namespace StoryFlow
             var script = Script;
             if (script == null)
             {
-                // A script asset assigned here and deleted since. Unity keeps such a reference as an object that says
-                // it is null but still has the id of the asset it named, while a field never assigned is null, or in
-                // the editor a stand-in with no id. GetHashCode is that id: the instance id on 2022.3, the entity id's
-                // hash on Unity 6, where GetInstanceID no longer compiles. The startup script in its place would play
-                // what nobody chose.
-                if (!ReferenceEquals(script, null) && script.GetHashCode() != 0)
+                // A script asset assigned here and deleted since: the startup script in its place would play what
+                // nobody chose
+                string missing = GetMissingScriptError();
+                if (missing != null)
                 {
-                    BroadcastError($"{HierarchyPath()} has no script assigned.");
+                    BroadcastError(missing);
                     return;
                 }
 
@@ -3352,6 +3350,23 @@ namespace StoryFlow
                    "(plugin 1.2.2+ sets it automatically on import), reference the project asset " +
                    "from a scene, or call StoryFlowManager.SetProject() before starting dialogue.";
 #endif
+        }
+
+        /// <summary>
+        /// "Level/NPCs/Guard has no script assigned." when the Script field names a script asset that was deleted since
+        /// it was assigned, else null: StartDialogue reports it instead of playing the project's startup script, and
+        /// the build check logs it for each scene a build takes. Unity keeps such a reference as an object that says it
+        /// is null but still has the id of the asset it named, while a field never assigned is null, or in the editor
+        /// a stand-in with no id. GetHashCode is that id: the instance id on 2022.3, the entity id's hash on Unity 6,
+        /// where GetInstanceID no longer compiles. A player build writes the reference as none, so only the editor
+        /// can tell.
+        /// </summary>
+        public string GetMissingScriptError()
+        {
+            var script = Script;
+            return script == null && !ReferenceEquals(script, null) && script.GetHashCode() != 0
+                ? $"{HierarchyPath()} has no script assigned."
+                : null;
         }
 
         /// <summary>
