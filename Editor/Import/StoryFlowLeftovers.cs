@@ -45,6 +45,9 @@ namespace StoryFlow.Editor
         /// <summary>Why a leftover is one, in the report's lines.</summary>
         private const string LeftBehind = "an earlier sync left it behind";
 
+        /// <summary>What a failure of the command tells the user to do once its cause is fixed.</summary>
+        private const string RunAgain = "run Clean Up Leftovers again";
+
         /// <summary>How to find each kind of asset the import makes, by type, scripts first and media last.</summary>
         private static readonly (string Filter, StoryFlowOwnedKind Kind)[] Searches =
         {
@@ -114,7 +117,7 @@ namespace StoryFlow.Editor
         /// </summary>
         public static StoryFlowImportReport CleanUp(IEnumerable<StoryFlowLeftover> chosen)
         {
-            var report = new StoryFlowImportReport();
+            var report = new StoryFlowImportReport { NextStep = RunAgain };
             // What a game plays must not go from under it, nor what a compile is about to reload
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
             {
@@ -188,7 +191,7 @@ namespace StoryFlow.Editor
         public static StoryFlowImportReport LeaveAlone(StoryFlowProjectAsset project,
             IEnumerable<StoryFlowLeftover> leftAlone)
         {
-            var report = new StoryFlowImportReport();
+            var report = new StoryFlowImportReport { NextStep = RunAgain };
             int before = project.IgnoredLeftovers.Count;
             foreach (var leftover in leftAlone)
             {

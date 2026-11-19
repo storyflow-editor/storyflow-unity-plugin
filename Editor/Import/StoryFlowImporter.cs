@@ -2304,11 +2304,11 @@ namespace StoryFlow.Editor
         // ================================================================
 
         /// <summary>
-        /// Turns an exception from a raw file write into a message a user can act on.
-        /// Unity's own error for these is "Access is denied", which names neither the cause
-        /// nor the fix.
+        /// Turns an exception from a raw file write into a message a user can act on, ending
+        /// with nextStep once the cause is fixed. Unity's own error for these is "Access is
+        /// denied", which names neither the cause nor the fix.
         /// </summary>
-        private static string DescribeWriteFailure(Exception ex)
+        private static string DescribeWriteFailure(Exception ex, string nextStep = "sync again")
         {
             // The framework's own text is carried through in every branch: the guidance below
             // is the likely cause, not the certain one — UnauthorizedAccessException also
@@ -2317,7 +2317,7 @@ namespace StoryFlow.Editor
             if (ex is UnauthorizedAccessException)
                 return "the file is read-only or locked. Check it out in version control " +
                        "(Perforce and Plastic mark unopened files read-only) or clear its " +
-                       $"read-only attribute, then sync again ({ex.Message})";
+                       $"read-only attribute, then {nextStep} ({ex.Message})";
 
             // Before IOException, which it derives from. A build directory nested a few
             // folders deep plus a long exported asset path clears Windows' 260-character
@@ -2325,7 +2325,7 @@ namespace StoryFlow.Editor
             if (ex is PathTooLongException)
                 return $"the full path is too long for the operating system ({ex.Message}). " +
                        "Import to a shorter output folder, or move the project closer to the " +
-                       "drive root, then sync again";
+                       $"drive root, then {nextStep}";
 
             if (ex is IOException)
                 return $"the file could not be written ({ex.Message}). It may be open in " +
@@ -2360,7 +2360,7 @@ namespace StoryFlow.Editor
 
                 report.RecordAssetFailure(assetPath,
                     "version control refused to check the asset out. Check it out manually " +
-                    "and sync again");
+                    $"and {report.NextStep}");
                 return false;
             }
 
@@ -2368,10 +2368,10 @@ namespace StoryFlow.Editor
                 return true;
 
             report.RecordAssetFailure(assetPath,
-                "the asset is read-only. StoryFlow will not clear the attribute for you: " +
+                "the asset is read-only. This plugin will not clear the attribute for you: " +
                 "a read-only file is usually owned by a version control system such as " +
                 "Perforce or Plastic, and overwriting it loses your change on the next " +
-                "sync. Check the file out, or clear its read-only attribute, then sync again");
+                $"sync. Check the file out, or clear its read-only attribute, then {report.NextStep}");
             return false;
         }
 
@@ -2400,7 +2400,7 @@ namespace StoryFlow.Editor
             }
             catch (Exception ex)
             {
-                report.RecordAssetFailure(assetPath, DescribeWriteFailure(ex));
+                report.RecordAssetFailure(assetPath, DescribeWriteFailure(ex, report.NextStep));
                 return false;
             }
 
@@ -2413,8 +2413,8 @@ namespace StoryFlow.Editor
             {
                 report.RecordAssetFailure(assetPath,
                     "Unity could not write the asset. It is almost certainly read-only or " +
-                    "checked in under version control — check it out (or clear its read-only " +
-                    "attribute) and sync again");
+                    "checked in under version control: check it out or clear its read-only " +
+                    $"attribute, then {report.NextStep}");
                 return false;
             }
 
@@ -2496,7 +2496,7 @@ namespace StoryFlow.Editor
             }
 
             report.RecordMediaFailure(destPath,
-                "the file is read-only. StoryFlow will not clear the attribute for you: a " +
+                "the file is read-only. This plugin will not clear the attribute for you: a " +
                 "read-only file is usually owned by a version control system such as Perforce " +
                 "or Plastic, and overwriting it loses your change on the next sync. Check the " +
                 "file out, or clear its read-only attribute, then sync again");

@@ -620,7 +620,7 @@ namespace StoryFlow.Editor
                 }
                 else
                 {
-                    AddLog($"Import complete: {counts} — {report.Summarize()}");
+                    AddLog($"Import complete: {counts}, {report.Summarize()}");
                 }
                 // What the sync moved, removed and kept, or why it did neither
                 foreach (string line in report.ReconcileLines())

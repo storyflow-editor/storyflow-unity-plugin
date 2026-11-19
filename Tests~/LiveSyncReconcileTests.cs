@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 using StoryFlow.Data;
 using StoryFlow.Editor;
@@ -78,6 +79,7 @@ namespace StoryFlow.Tests
             Run(nameof(BuildMissingASidecarReconcilesNothing), BuildMissingASidecarReconcilesNothing);
             Run(nameof(SkippedSourcesReconcileNothing), SkippedSourcesReconcileNothing);
             Run(nameof(UnreadableBuildInfoStopsOnlyTheReconcile), UnreadableBuildInfoStopsOnlyTheReconcile);
+            Run(nameof(OutsidePathSaysToExportAgain), OutsidePathSaysToExportAgain);
             Run(nameof(BlockedMoveFallsBackToCreate), BlockedMoveFallsBackToCreate);
             Run(nameof(OldEditorBuildLogsOnce), OldEditorBuildLogsOnce);
             Run(nameof(SwapGoesThroughATemporaryName), SwapGoesThroughATemporaryName);
@@ -133,6 +135,9 @@ namespace StoryFlow.Tests
             Run(nameof(TakeOverReportsAPairItCouldNotMoveBack), TakeOverReportsAPairItCouldNotMoveBack);
             Run(nameof(TakeOverReportsAnOlderCopyItCouldNotMoveBack), TakeOverReportsAnOlderCopyItCouldNotMoveBack);
             Run(nameof(LiveSyncNamesTheCommandAfterAFailure), LiveSyncNamesTheCommandAfterAFailure);
+            Run(nameof(LiveSyncSuccessLineHasNoDash), LiveSyncSuccessLineHasNoDash);
+            Run(nameof(ReadOnlyMediumIsRefusedInPlainWords), ReadOnlyMediumIsRefusedInPlainWords);
+            Run(nameof(UserFacingTextHasNoEmDash), UserFacingTextHasNoEmDash);
             Run(nameof(MarksKeptLeftoverRemoved), MarksKeptLeftoverRemoved);
             Run(nameof(SyncCountsLeftoversAndNamesTheCommand), SyncCountsLeftoversAndNamesTheCommand);
             Run(nameof(IgnoresWhatASwitchForgot), IgnoresWhatASwitchForgot);
@@ -2447,6 +2452,21 @@ namespace StoryFlow.Tests
             }
         }
 
+        private static void OutsidePathSaysToExportAgain()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA));
+                // A damaged project.json lists a script outside the build
+                var outside = new SyncBuild().Script("scripts/main.json", IdA).Script("../stray.json", IdB);
+                outside.MissingScripts.Add("../stray.json");
+                sync.Sync(outside, out var report);
+
+                AssertEqual("The build lists a file outside its build folder. Export it again from StoryFlow Editor.",
+                    report.NotReconciledReason, "the reason says what to do next");
+            }
+        }
+
         private static void BlockedMoveFallsBackToCreate()
         {
             using (var sync = new SyncFixture())
@@ -4244,6 +4264,9 @@ namespace StoryFlow.Tests
                 AssertTrue(Marked(old), "and the older copy is marked removed");
                 AssertTrue(report.Failures.Count == 1 && report.Failures[0].Path == SyncProjectAsset,
                     "the refused checkout is the one failure: " + string.Join("|", report.Failures));
+                AssertEqual("version control refused to check the asset out. Check it out manually and run Clean Up " +
+                    "Leftovers again", report.Failures.Count == 1 ? report.Failures[0].Reason : null,
+                    "its next step is Clean Up Leftovers, not a sync");
 
                 // Read-only with no version control: the same
                 EditorStubs.VersionControlActive = false;
@@ -4253,6 +4276,12 @@ namespace StoryFlow.Tests
                 report = StoryFlowLeftovers.CleanUp(StoryFlowLeftovers.Find(project));
                 AssertEqual(0, EditorStubs.CountCalls("MoveAsset:"), "nothing moves when it is read-only either");
                 AssertEqual(kept, string.Join("|", report.Kept), "for the same reason");
+                string readOnly = report.Failures.Count == 1 ? report.Failures[0].Reason : "";
+                AssertTrue(readOnly.StartsWith("the asset is read-only. This plugin will not clear the attribute " +
+                        "for you: ", StringComparison.Ordinal) &&
+                    readOnly.EndsWith("Check the file out, or clear its read-only attribute, then run Clean Up " +
+                        "Leftovers again", StringComparison.Ordinal),
+                    "the refusal says what refuses and that Clean Up Leftovers runs again: " + readOnly);
                 SetReadOnly(SyncProjectAsset, false);
             }
         }
@@ -4324,6 +4353,10 @@ namespace StoryFlow.Tests
                 AssertEqual(0, report.Moved.Count + report.Removed.Count, "nothing moved or removed");
                 AssertTrue(report.Failures.Count == 1 && report.Failures[0].Path == place,
                     "the failed save is the one failure: " + string.Join("|", report.Failures));
+                AssertEqual("Unity could not write the asset. It is almost certainly read-only or checked in under " +
+                    "version control: check it out or clear its read-only attribute, then run Clean Up Leftovers " +
+                    "again", report.Failures.Count == 1 ? report.Failures[0].Reason : null,
+                    "with no dash, and Clean Up Leftovers the next step");
             }
         }
 
@@ -4572,7 +4605,97 @@ namespace StoryFlow.Tests
                     line.EndsWith(", 1 leftover to review in Tools > StoryFlow > Clean Up Leftovers...",
                         StringComparison.Ordinal) && !line.Contains("...."),
                     "the failure line names the command at its end, its own dots ending the line: " + line);
+                string detail = log.Find(entry => entry.Contains("/scripts/main.asset: the asset is read-only."));
+                AssertTrue(detail != null && detail.Contains(" This plugin will not clear the attribute for you: ") &&
+                    detail.EndsWith(", then sync again", StringComparison.Ordinal),
+                    "a sync's failure says what refuses and to sync again: " + detail);
             }
+        }
+
+        private static void LiveSyncSuccessLineHasNoDash()
+        {
+            using (var sync = new SyncFixture())
+            {
+                string folder = Path.Combine(sync.Root, "build");
+                new SyncBuild().Script("scripts/main.json", IdA).WriteTo(folder);
+
+                var window = ScriptableObject.CreateInstance<StoryFlowLiveSyncServer>();
+                const BindingFlags member = BindingFlags.NonPublic | BindingFlags.Instance;
+                typeof(StoryFlowLiveSyncServer).GetMethod("PerformImport", member)
+                    .Invoke(window, new object[] { folder, SyncOutput });
+                var log = (List<string>)typeof(StoryFlowLiveSyncServer).GetField("logMessages", member)
+                    .GetValue(window);
+
+                string line = log.Find(entry => entry.Contains("Import complete: "));
+                AssertTrue(line != null &&
+                    line.Contains("] Import complete: Sync Fixture (1 scripts, 0 characters, 0 global variables), ") &&
+                    line.IndexOf('\u2014') < 0,
+                    "the success line follows its counts with the summary, as the failure line does: " + line);
+            }
+        }
+
+        private static void ReadOnlyMediumIsRefusedInPlainWords()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild().Script("scripts/main.json", IdA).Medium("images/bg.png", Bytes(1)));
+                string image = SyncOutput + "/images/bg.png";
+                SetReadOnly(image, true);
+
+                sync.Sync(new SyncBuild().Script("scripts/main.json", IdA).Medium("images/bg.png", Bytes(2)),
+                    out var report);
+
+                var failure = new List<StoryFlowImportReport.Failure>(report.Failures).Find(item => item.Path == image);
+                AssertTrue(failure != null && failure.Reason.StartsWith("the file is read-only. This plugin will not " +
+                        "clear the attribute for you: ", StringComparison.Ordinal) &&
+                    failure.Reason.EndsWith(", then sync again", StringComparison.Ordinal),
+                    "the refusal says what refuses: " + failure);
+                SetReadOnly(image, false);
+            }
+        }
+
+        private static void UserFacingTextHasNoEmDash()
+        {
+            // The copy rules: nothing the plugin shows or logs holds an em dash. Comments may.
+            var literal = new Regex("\\$?@?\"((?:[^\"\\\\]|\\\\.)*)\"");
+            var found = new List<string>();
+            string root = PluginRoot();
+            foreach (string folder in new[] { "Editor", "Runtime" })
+            {
+                foreach (string file in Directory.GetFiles(Path.Combine(root, folder), "*.cs",
+                             SearchOption.AllDirectories))
+                {
+                    string[] lines = File.ReadAllLines(file);
+                    for (int index = 0; index < lines.Length; index++)
+                    {
+                        string code = lines[index].TrimStart();
+                        if (code.StartsWith("//", StringComparison.Ordinal) ||
+                            code.StartsWith("*", StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+                        foreach (Match match in literal.Matches(lines[index]))
+                        {
+                            if (match.Groups[1].Value.IndexOf('\u2014') >= 0)
+                                found.Add(Path.GetFileName(file) + ":" + (index + 1));
+                        }
+                    }
+                }
+            }
+            AssertEqual("", string.Join("|", found), "no string of the plugin holds an em dash");
+        }
+
+        /// <summary>The package folder, holding package.json, Editor and Runtime, above the harness's own.</summary>
+        private static string PluginRoot()
+        {
+            var folder = new DirectoryInfo(AppContext.BaseDirectory);
+            while (folder != null && !(File.Exists(Path.Combine(folder.FullName, "package.json")) &&
+                                       Directory.Exists(Path.Combine(folder.FullName, "Runtime"))))
+            {
+                folder = folder.Parent;
+            }
+            return folder?.FullName ??
+                   throw new InvalidOperationException("No package folder above " + AppContext.BaseDirectory);
         }
 
         private static void IgnoresWhatASwitchForgot()

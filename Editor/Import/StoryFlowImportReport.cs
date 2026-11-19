@@ -90,6 +90,12 @@ namespace StoryFlow.Editor
         /// <summary>One actionable entry per failed file, in the order they failed.</summary>
         public IReadOnlyList<Failure> Failures => _failures;
 
+        /// <summary>
+        /// What a failure's message tells the user to do once its cause is fixed: "sync again" after an import, "run
+        /// Clean Up Leftovers again" after that command.
+        /// </summary>
+        internal string NextStep { get; set; } = "sync again";
+
         public int WrittenCount => MediaWritten + AssetsWritten;
         public int UpToDateCount => MediaUpToDate + AssetsUpToDate;
         public int FailedCount => MediaFailed + AssetsFailed;

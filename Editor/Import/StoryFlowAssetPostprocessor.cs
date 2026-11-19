@@ -271,7 +271,7 @@ namespace StoryFlow.Editor
                 // turns one problem into a wall of duplicates.
                 if (!report.HasFailures)
                 {
-                    Debug.Log($"[StoryFlow] Auto re-import successful: {counts} — {report.Summarize()}");
+                    Debug.Log($"[StoryFlow] Auto re-import successful: {counts}, {report.Summarize()}");
                 }
             }
             catch (System.Exception ex)

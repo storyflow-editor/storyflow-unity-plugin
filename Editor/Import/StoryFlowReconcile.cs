@@ -322,7 +322,7 @@ namespace StoryFlow.Editor
                     return "The build lists a script with a missing or repeated id. Export it again from " +
                            "StoryFlow Editor.";
                 case StoryFlowReconcileSkip.PathOutsideBuild:
-                    return "The build lists a file outside its build folder.";
+                    return "The build lists a file outside its build folder. Export it again from StoryFlow Editor.";
                 default:
                     return "The build is older than the last one synced, so it removes nothing newer.";
             }

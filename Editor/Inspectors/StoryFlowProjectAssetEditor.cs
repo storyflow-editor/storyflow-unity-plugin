@@ -288,7 +288,7 @@ namespace StoryFlow.Editor
                 }
                 else
                 {
-                    Debug.Log($"[StoryFlow] Re-import successful: {counts} — {report.Summarize()}");
+                    Debug.Log($"[StoryFlow] Re-import successful: {counts}, {report.Summarize()}");
                 }
             }
             catch (System.Exception ex)
