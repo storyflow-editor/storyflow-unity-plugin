@@ -777,7 +777,7 @@ namespace StoryFlow
             if (manager != null)
             {
                 var recordKey = StoryFlowExecutionContext.ResolveCharacterKeyIn(
-                    manager.CharacterIdBridge, manager.RuntimeCharacters, charPath, null);
+                    manager.CharacterIdBridge, manager.RuntimeCharacters, charPath, null, manager.Project);
                 if (manager.RuntimeCharacters.TryGetValue(recordKey, out var character))
                     return character;
             }

@@ -1194,17 +1194,19 @@ namespace StoryFlow.Editor
         }
 
         /// <summary>
-        /// Marks the script asset at assetPath as removed from StoryFlow Editor: its script was deleted there, but
-        /// something in the project still uses the asset, so the sync kept it. Starting it now refuses instead of
-        /// playing its old content. Written as every imported asset is (CommitAsset): checked out under version
-        /// control, refused when read-only and skipped once the asset holds the mark. ImportScript clears the mark when
+        /// Marks the script asset at assetPath as removed from StoryFlow Editor: its script was deleted there, but the
+        /// sync kept the asset. Starting it now refuses instead of playing its old content. Written as every imported
+        /// asset is (CommitAsset): checked out under version control, refused when read-only and skipped once the
+        /// asset holds the mark. True when the asset holds the mark on disk. A write refused or failed leaves it
+        /// unmarked; saying so is the caller's, and it is no failure of the import. ImportScript clears the mark when
         /// the script comes back.
         /// </summary>
-        internal static void MarkRemovedFromStoryFlowEditor(string assetPath, StoryFlowImportReport report)
+        internal static bool MarkRemovedFromStoryFlowEditor(string assetPath, StoryFlowImportReport report)
         {
             var scriptAsset = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(assetPath);
-            if (scriptAsset == null) return;
+            if (scriptAsset == null) return false;
 
+            var outcome = new StoryFlowImportReport();
             scriptAsset.SetRemovedFromStoryFlowEditor(true);
             CommitAsset(
                 scriptAsset, assetPath,
@@ -1212,7 +1214,17 @@ namespace StoryFlow.Editor
                 CertifyRemovedScript(scriptAsset),
                 false,
                 hash => scriptAsset.ImportedSourceHash = hash,
-                report);
+                outcome);
+            if (outcome.HasFailures)
+            {
+                // As it is on disk
+                scriptAsset.SetRemovedFromStoryFlowEditor(false);
+                return false;
+            }
+
+            if (outcome.AssetsWritten > 0) report.RecordAssetWritten();
+            else report.RecordAssetUpToDate();
+            return true;
         }
 
         // ================================================================

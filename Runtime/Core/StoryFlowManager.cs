@@ -633,7 +633,7 @@ namespace StoryFlow
         public StoryFlowCharacterData GetCharacterById(string characterId, out bool found)
         {
             var recordKey = StoryFlowExecutionContext.ResolveCharacterKeyIn(
-                CharacterIdBridge, RuntimeCharacters, characterId, null);
+                CharacterIdBridge, RuntimeCharacters, characterId, null, Project);
             found = RuntimeCharacters.TryGetValue(recordKey, out var character);
             return character;
         }

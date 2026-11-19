@@ -11,11 +11,14 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
 
 // Live Sync's moves and removals in the real editor, where an asset's GUID lives in its .meta, a scene or a
-// ScriptableObject holds an asset by that GUID and an asset modification processor can refuse a move or a removal.
-// RunReconcileUnity.ps1 runs these in batch mode, hidden. UnusedRemovalGoesToTheTrash puts one small test asset in the
-// recycle bin each run, the way a sync without version control removes one.
+// ScriptableObject holds an asset by that GUID and an asset modification processor can refuse a move or a removal. Also
+// what a component does once the script asset it holds is deleted, which only the real editor shows: Unity keeps such a
+// reference as one to an asset that is gone. RunReconcileUnity.ps1 runs these in batch mode, hidden.
+// UnusedRemovalGoesToTheTrash puts one small test asset in the recycle bin each run, the way a sync without version
+// control removes one.
 public class ReconcileUnityTests
 {
     private const string Output = "Assets/ReconcileSync";
@@ -206,6 +209,70 @@ public class ReconcileUnityTests
             "still uses it." }, report.Kept.ToArray(), "listed with the scene");
         Assert.IsFalse(project.OwnedEntries.Exists(item => item.Identity == IdB), "the record forgets b");
         Assert.IsTrue(project.OwnedEntries.Exists(item => item.Identity == IdC && item.Pending), "and keeps c pending");
+    }
+
+    [Test]
+    public void DeletedScriptAssetLogsInsteadOfStartup()
+    {
+        WriteBuild(FirstExport, true, ("scripts/main.json", IdA), ("scripts/side.json", IdB));
+        // The startup script shows a line, so a component that fell back to it would start a dialogue.
+        Write("scripts/main.json", "{\"id\":\"" + IdA + "\",\"startNode\":\"0\",\"nodes\":{\"0\":{\"type\":\"start\"," +
+            "\"id\":\"0\"},\"line\":{\"type\":\"dialogue\",\"id\":\"line\",\"text\":\"line\"}}," +
+            "\"connections\":[{\"id\":\"start\",\"source\":\"0\",\"target\":\"line\",\"sourceHandle\":\"source-0-\"," +
+            "\"targetHandle\":\"target-line-\"}],\"variables\":{},\"strings\":{\"en\":{\"line\":\"main\"}}," +
+            "\"assets\":{},\"flows\":[]}");
+        var project = StoryFlowImporter.ImportProject(_build, Output);
+        string side = Output + "/scripts/side.asset";
+
+        // A scene of the user's: Guard holds side. Narrator holds no script, so it plays the startup script.
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        var guard = new GameObject("Guard").AddComponent<StoryFlowComponent>();
+        guard.transform.SetParent(new GameObject("NPCs").transform);
+        guard.UIStyle = BuiltInUIStyle.None;
+        guard.Script = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(side);
+        new GameObject("Narrator").AddComponent<StoryFlowComponent>().UIStyle = BuiltInUIStyle.None;
+        Assert.IsTrue(EditorSceneManager.SaveScene(scene, User + "/Level.unity"), "the scene is saved");
+        const string missing = "[StoryFlow] NPCs/Guard has no script assigned.";
+        try
+        {
+            // side's asset is deleted while the scene is open
+            Assert.IsTrue(AssetDatabase.DeleteAsset(side), "side's asset is deleted");
+            UseProject(project);
+            LogAssert.Expect(LogType.Error, missing);
+            guard.StartDialogue();
+            Assert.IsFalse(guard.IsDialogueActive(), "the component says so instead of playing the startup script");
+
+            // The scene opened again from disk, where the field names an asset that is not there
+            EditorSceneManager.OpenScene(User + "/Level.unity", OpenSceneMode.Single);
+            UseProject(project);
+            var roots = SceneManager.GetActiveScene().GetRootGameObjects();
+            var reopened = Array.Find(roots, root => root.name == "NPCs").GetComponentInChildren<StoryFlowComponent>();
+            var narrator = Array.Find(roots, root => root.name == "Narrator").GetComponent<StoryFlowComponent>();
+            LogAssert.Expect(LogType.Error, missing);
+            reopened.StartDialogue();
+            Assert.IsFalse(reopened.IsDialogueActive(), "so does the reopened scene's component");
+
+            narrator.StartDialogue();
+            Assert.IsTrue(narrator.IsDialogueActive(),
+                "a component with no script plays the startup script, as before");
+            Assert.AreEqual("main", narrator.GetCurrentDialogue().Text, "whose line shows");
+            narrator.StopDialogue();
+        }
+        finally
+        {
+            UseProject(null);
+        }
+    }
+
+    /// <summary>
+    /// Puts a StoryFlowManager for project in the open scene, or none for null. Edit mode calls no Awake, so the
+    /// singleton is set as Awake sets it in a game.
+    /// </summary>
+    private static void UseProject(StoryFlowProjectAsset project)
+    {
+        var manager = project != null ? new GameObject("StoryFlow Manager").AddComponent<StoryFlowManager>() : null;
+        typeof(StoryFlowManager).GetProperty("Instance").GetSetMethod(true).Invoke(null, new object[] { manager });
+        if (manager != null) manager.SetProject(project);
     }
 
     /// <summary>

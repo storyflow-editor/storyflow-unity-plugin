@@ -31,9 +31,9 @@ namespace StoryFlow.Editor
     /// through version control when Unity has a provider, else to the trash. While the editor plays, removals wait for
     /// the next sync. It prunes the folders that emptied, writes the record and the aliases onto the project asset and
     /// logs the report. An asset it keeps goes back in the record pending, and the report says why. A script deleted in
-    /// StoryFlow Editor that it keeps because something still uses it is marked removed, so starting it refuses; the
-    /// import clears the mark when the script comes back. Nothing is moved or removed past a read-only file without
-    /// version control or an asset modification processor's refusal.
+    /// StoryFlow Editor that it keeps, whatever keeps it, is marked removed, so starting it refuses; the import clears
+    /// the mark when the script comes back. Nothing is moved or removed past a read-only file without version control
+    /// or an asset modification processor's refusal.
     /// </summary>
     internal sealed class StoryFlowReconcile
     {
@@ -259,6 +259,7 @@ namespace StoryFlow.Editor
                             AddCandidate(entry, GoneWhy(entry));
                     }
                     Remove();
+                    MarkKeptDeletedScripts();
                     PruneFolders();
                     foreach (var entry in _plan.Releases)
                     {
@@ -741,8 +742,6 @@ namespace StoryFlow.Editor
             var unclean = playing ? null : UncleanImport();
             var removed = new List<(Candidate Candidate, string Path)>();
             var removedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            // Scripts deleted in StoryFlow Editor that something still uses: kept and marked, so they never play
-            var stillUsedScripts = new List<string>();
             AssetDatabase.StartAssetEditing();
             try
             {
@@ -758,12 +757,7 @@ namespace StoryFlow.Editor
                     {
                         // What this sync removed already is no use
                         var stillUsing = users[listed].FindAll(user => !removedPaths.Contains(user));
-                        if (stillUsing.Count > 0)
-                        {
-                            blocker = StillUse(stillUsing);
-                            if (candidate.Entry.Kind == StoryFlowOwnedKind.Script && !IsItemOfBuild(candidate.Entry))
-                                stillUsedScripts.Add(path);
-                        }
+                        if (stillUsing.Count > 0) blocker = StillUse(stillUsing);
                     }
                     if (blocker == null) blocker = ReadOnlyRefusal(path);
                     if (blocker == null && !RemoveAsset(path)) blocker = RefusedRemoval;
@@ -780,9 +774,6 @@ namespace StoryFlow.Editor
             {
                 AssetDatabase.StopAssetEditing();
             }
-
-            // Written as the import writes an asset, once the scope has closed
-            foreach (string path in stillUsedScripts) StoryFlowImporter.MarkRemovedFromStoryFlowEditor(path, _report);
 
             // What is left once the scope has closed decides, not the call: Unity may finish a removal only then.
             foreach (var (candidate, path) in removed)
@@ -878,6 +869,28 @@ namespace StoryFlow.Editor
             var kept = Copy(entry);
             kept.Pending = true;
             _keptEntries.Add(kept);
+        }
+
+        /// <summary>
+        /// Marks every script asset the sync keeps whose script was deleted in StoryFlow Editor, whatever keeps it, so
+        /// starting it refuses instead of playing its old content. A kept copy of a script the build still has stays
+        /// unmarked: its script was not deleted. A mark that can't be written is said in the asset's Kept line.
+        /// </summary>
+        private void MarkKeptDeletedScripts()
+        {
+            foreach (var entry in _keptEntries)
+            {
+                if (entry.Kind != StoryFlowOwnedKind.Script || IsItemOfBuild(entry)) continue;
+                string path = AssetPathOf(entry);
+                if (path == null || StoryFlowImporter.MarkRemovedFromStoryFlowEditor(path, _report)) continue;
+                string listed = "Kept " + path + ": ";
+                int line = _report.Kept.FindIndex(kept => kept.StartsWith(listed, StringComparison.Ordinal));
+                if (line >= 0)
+                {
+                    _report.Kept[line] += " Its file could not be written, so starting it still plays its old " +
+                                          "content instead of refusing.";
+                }
+            }
         }
 
         /// <summary>

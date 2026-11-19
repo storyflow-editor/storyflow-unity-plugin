@@ -90,10 +90,15 @@ namespace StoryFlow.Tests
             Run(nameof(TrailingSlashNamesTheSameOutputFolder), TrailingSlashNamesTheSameOutputFolder);
 
             Run(nameof(RemovedScriptRefusesToStart), RemovedScriptRefusesToStart);
+            Run(nameof(EveryKeptDeletedScriptIsMarked), EveryKeptDeletedScriptIsMarked);
+            Run(nameof(DeletedScriptKeptWhilePlayingIsMarked), DeletedScriptKeptWhilePlayingIsMarked);
+            Run(nameof(DeletedScriptKeptBeforeTheImportIsMarked), DeletedScriptKeptBeforeTheImportIsMarked);
             Run(nameof(RestoredScriptClearsMark), RestoredScriptClearsMark);
             Run(nameof(MissingScriptLogsInsteadOfStartup), MissingScriptLogsInsteadOfStartup);
             Run(nameof(OldPathStartsMovedScript), OldPathStartsMovedScript);
             Run(nameof(RealScriptWinsOverAnAlias), RealScriptWinsOverAnAlias);
+            Run(nameof(OldCharacterPathFindsMovedCharacter), OldCharacterPathFindsMovedCharacter);
+            Run(nameof(RealCharacterWinsOverAnAlias), RealCharacterWinsOverAnAlias);
             Run(nameof(SaveWithOldCharacterKeyLoads), SaveWithOldCharacterKeyLoads);
             Run(nameof(SaveWithOldAndNewKeyLoadsTheNewOne), SaveWithOldAndNewKeyLoadsTheNewOne);
             Run(nameof(SavedKeysMovingToOneCharacterStayPut), SavedKeysMovingToOneCharacterStayPut);
@@ -1973,8 +1978,8 @@ namespace StoryFlow.Tests
                     AssetDatabase.AssetPathToGUID(SyncOutput + "/act1/c.asset") != cGuid,
                     "the import makes the moved script a new asset at its path");
                 AssertTrue(report.Kept.Contains("Kept " + side +
-                    ": it was deleted in StoryFlow Editor, but its file is read-only."),
-                    "listed: " + string.Join("|", report.Kept));
+                    ": it was deleted in StoryFlow Editor, but its file is read-only." + NotMarked),
+                    "listed, its mark not written either: " + string.Join("|", report.Kept));
                 AssertTrue(report.Kept.Contains("Kept " + c + ": its item is now at act1/c.json, but the sync could " +
                     "neither move it there nor remove it because its file is read-only."),
                     "listed: " + string.Join("|", report.Kept));
@@ -2439,7 +2444,7 @@ namespace StoryFlow.Tests
                 AssertEqual(1, sync.Errors.Count, "the import's one console error");
                 AssertTrue(report.Kept.Contains("Kept " + a + ": it was deleted in StoryFlow Editor and another item " +
                     "now has its path, but the sync could not move it aside because its file is read-only, so the " +
-                    "item now at its path was not imported."), "listed: " + string.Join("|", report.Kept));
+                    "item now at its path was not imported." + NotMarked), "listed: " + string.Join("|", report.Kept));
                 AssertTrue(File.Exists(b), "an import error holds the removals");
                 AssertTrue(report.Kept.Contains("Kept " + b + ": it was deleted in StoryFlow Editor, but this sync " +
                     "could not import and save every script the build lists, so it removed nothing."),
@@ -2654,32 +2659,19 @@ namespace StoryFlow.Tests
             {
                 EditorStubs.VersionControlActive = true;
                 sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA, line: "main")
-                    .Script("scripts/side.json", IdB, line: "side").Script("scripts/c.json", IdC)
-                    .Script("scripts/d.json", IdD));
+                    .Script("scripts/side.json", IdB, line: "side"));
                 string side = SyncOutput + "/scripts/side.asset";
-                string c = SyncOutput + "/scripts/c.asset";
-                string d = SyncOutput + "/scripts/d.asset";
                 var script = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(side);
                 string certified = script.ImportedSourceHash;
                 sync.UserSceneUses(side);
-                // c, which nothing uses, stays only because its removal is refused
-                EditorStubs.RefusedDeletes.Add(c);
-                // d moves, but its asset can't follow: the scene holds the copy left behind
-                EditorStubs.RefusedMoves.Add(d);
-                sync.UserSceneUses(d);
                 EditorStubs.Calls.Clear();
 
-                var deleted = new SyncBuild().Script("scripts/main.json", IdA, line: "main").Script("act1/d.json", IdD);
+                var deleted = new SyncBuild().Script("scripts/main.json", IdA, line: "main");
                 var project = sync.Sync(deleted, out var report);
 
                 AssertTrue(script.RemovedFromStoryFlowEditor, "a deleted script something still uses is kept marked");
-                AssertTrue(!AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(c).RemovedFromStoryFlowEditor,
-                    "one kept for another reason is not");
-                var copy = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(d);
-                AssertTrue(copy != null && !copy.RemovedFromStoryFlowEditor,
-                    "nor is a used copy of a script the build still has, which was not deleted");
                 AssertTrue(!project.GetScriptByPath("scripts/main.json").RemovedFromStoryFlowEditor,
-                    "nor a current one");
+                    "a current one is not");
                 int checkout = EditorStubs.Calls.IndexOf("MakeEditable:" + side);
                 int write = EditorStubs.Calls.IndexOf("SaveAssetIfDirty:" + side);
                 AssertTrue(checkout >= 0 && checkout < write,
@@ -2728,6 +2720,106 @@ namespace StoryFlow.Tests
                 AssertTrue(script.RemovedFromStoryFlowEditor, "it stays marked");
                 AssertEqual(0, EditorStubs.CountCalls("SaveAssetIfDirty:" + side), "with nothing to write");
             }
+        }
+
+        /// <summary>What a kept script's line adds when its mark could not be written.</summary>
+        private const string NotMarked =
+            " Its file could not be written, so starting it still plays its old content instead of refusing.";
+
+        private static void EveryKeptDeletedScriptIsMarked()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA)
+                    .Script("scripts/used.json", IdB).Script("scripts/vetoed.json", IdC)
+                    .Script("scripts/locked.json", IdD).Script("scripts/moved.json", IdE));
+                string used = SyncOutput + "/scripts/used.asset";
+                string vetoed = SyncOutput + "/scripts/vetoed.asset";
+                string locked = SyncOutput + "/scripts/locked.asset";
+                string moved = SyncOutput + "/scripts/moved.asset";
+                sync.UserSceneUses(used);
+                // A processor refuses vetoed's removal, and locked is read-only with no version control
+                EditorStubs.RefusedDeletes.Add(vetoed);
+                SetReadOnly(locked, true);
+                // moved moves, but its asset can't follow: the scene holds the copy left behind
+                EditorStubs.RefusedMoves.Add(moved);
+                sync.UserSceneUses(moved);
+
+                sync.Sync(new SyncBuild().Script("scripts/main.json", IdA).Script("act1/moved.json", IdE),
+                    out var report);
+
+                AssertTrue(Marked(used), "kept because a scene uses it, a deleted script is marked removed");
+                AssertTrue(Marked(vetoed), "so is one whose removal was refused");
+                AssertTrue(!Marked(locked) && IsReadOnly(locked),
+                    "a read-only one is not, since its file can't be written: it is never forced");
+                AssertTrue(report.Kept.Contains("Kept " + locked + ": it was deleted in StoryFlow Editor, but its " +
+                    "file is read-only." + NotMarked), "its line says so: " + string.Join("|", report.Kept));
+                AssertTrue(!report.HasFailures,
+                    "which is no failure of the import: " + string.Join("|", report.Failures));
+                AssertTrue(File.Exists(moved) && !Marked(moved),
+                    "a kept copy of a script the build still has is not marked: its script was not deleted");
+            }
+        }
+
+        private static void DeletedScriptKeptWhilePlayingIsMarked()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA, line: "main")
+                    .Script("scripts/side.json", IdB, line: "side"));
+                string side = SyncOutput + "/scripts/side.asset";
+                EditorApplication.isPlayingOrWillChangePlaymode = true;
+
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA, line: "main"));
+
+                AssertTrue(File.Exists(side), "its removal waits while the editor plays");
+                AssertTrue(Marked(side), "but it is marked removed at once");
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    var errors = new List<string>();
+                    component.OnError += errors.Add;
+                    component.StartDialogue(AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(side));
+                    AssertTrue(errors.Count == 1 && !component.IsDialogueActive(),
+                        "so the game playing now can't start it: " + string.Join("|", errors));
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
+        private static void DeletedScriptKeptBeforeTheImportIsMarked()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/a.json", IdA)
+                    .Script("scripts/b.json", IdB).Script("scripts/main.json", IdE));
+                string a = SyncOutput + "/scripts/a.asset";
+                string b = SyncOutput + "/scripts/b.asset";
+                // A processor refuses to move a aside from the path a new script c takes
+                EditorStubs.RefusedMoves.Add(a);
+
+                var project = sync.Sync(new SyncBuild().Script("scripts/a.json", IdC).Script("scripts/main.json", IdE),
+                    out var report);
+
+                AssertTrue(ReferenceEquals(null, project.GetScriptByPath("scripts/a.json")),
+                    "c is not imported over a's asset");
+                AssertTrue(Marked(a), "a's asset, kept where it could not be moved aside, is marked removed");
+                AssertTrue(report.Kept.Exists(line => line.StartsWith("Kept " + a + ": ", StringComparison.Ordinal) &&
+                        !line.EndsWith(NotMarked, StringComparison.Ordinal)),
+                    "and listed: " + string.Join("|", report.Kept));
+                AssertTrue(File.Exists(b) && Marked(b),
+                    "b, kept because this sync could not import every script, is marked too");
+            }
+        }
+
+        /// <summary>True when the script asset at path holds the removed mark.</summary>
+        private static bool Marked(string path)
+        {
+            return AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(path)?.RemovedFromStoryFlowEditor == true;
         }
 
         private static void RestoredScriptClearsMark()
@@ -2921,6 +3013,97 @@ namespace StoryFlow.Tests
             finally
             {
                 Debug.ClearHandlers();
+            }
+        }
+
+        private static void OldCharacterPathFindsMovedCharacter()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA, line: "main")
+                    .Character(Hero, "characters/hero.sfc", coins: 7));
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA, line: "main")
+                    .Character(Hero, "characters/heroes/hero.sfc", coins: 7));
+                AssertEqual("characters/heroes/hero.sfc", AliasTo(project.CharacterAliases, "characters/hero.sfc"),
+                    "the sync left an alias from the hero's old path");
+                string moved = "[StoryFlow] Character \"characters/hero.sfc\" moved to " +
+                    "\"characters/heroes/hero.sfc\" in StoryFlow Editor. The old path still finds it, but update the " +
+                    "reference to the new path.";
+                int Warned() => sync.Warnings.FindAll(line => line == moved).Count;
+
+                StartPlaying();
+                SetManagerProject(project);
+                try
+                {
+                    var manager = StoryFlowManager.Instance;
+                    var component = Holder(Guard);
+                    AssertEqual(7, component.GetCharacterVariable("characters/hero.sfc", "Coins")?.GetInt() ?? -1,
+                        "the old path reads the moved character");
+                    AssertEqual(1, Warned(), "with a warning naming both paths");
+
+                    // Spelled as the export writes record keys: the old path goes through the lookup's own normalizing
+                    component.SetCharacterVariable("Characters\\Hero.sfc", "Coins", StoryFlowVariant.Int(9));
+                    AssertEqual(9, Coins(manager, Hero), "and writes it, spelled any way the lookup takes");
+                    AssertTrue(ReferenceEquals(manager.GetCharacterById(Hero, out _),
+                        component.GetCharacter("characters/hero.sfc")), "and gives its live record");
+                    var asset = project.GetCharacterAsset("characters/hero.sfc");
+                    AssertTrue(asset != null &&
+                        ReferenceEquals(asset, project.GetCharacterAsset("characters/heroes/hero.sfc")),
+                        "the project gives the moved character's asset for the old path");
+
+                    // During a dialogue, whose own tables the lookup goes through
+                    component.StartDialogue();
+                    AssertTrue(component.IsDialogueActive(), "a dialogue is running");
+                    AssertEqual(9, component.GetCharacterVariable("characters/hero.sfc", "Coins")?.GetInt() ?? -1,
+                        "the old path reads it during a dialogue");
+                    component.StopDialogue();
+                    AssertEqual(1, Warned(), "one warning a game run, not one a lookup");
+
+                    StartPlaying();
+                    component.GetCharacterVariable("characters/hero.sfc", "Coins");
+                    AssertEqual(2, Warned(), "the next run warns again");
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
+        private static void RealCharacterWinsOverAnAlias()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA)
+                    .Character(CharacterA, "characters/a.sfc", coins: 1)
+                    .Character(CharacterB, "characters/b.sfc", coins: 2));
+                // a and b swapped paths, leaving an alias each way. An alias can also lead to a character that is
+                // gone since.
+                project.CharacterAliases.Add(Alias("characters/a.sfc", "characters/b.sfc"));
+                project.CharacterAliases.Add(Alias("characters/b.sfc", "characters/a.sfc"));
+                project.CharacterAliases.Add(Alias("characters/gone.sfc", "characters/nowhere.sfc"));
+
+                StartPlaying();
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    AssertEqual(1, component.GetCharacterVariable("characters/a.sfc", "Coins")?.GetInt() ?? -1,
+                        "a path a character has finds that character, not the one its alias leads to");
+                    AssertEqual(2, component.GetCharacterVariable("characters/b.sfc", "Coins")?.GetInt() ?? -1,
+                        "the other way too");
+                    AssertTrue(ReferenceEquals(project.Characters["characters/a.sfc"],
+                        project.GetCharacterAsset("characters/a.sfc")), "and so does the project's own lookup");
+                    AssertTrue(component.GetCharacter("characters/gone.sfc") == null &&
+                        project.GetCharacterAsset("characters/gone.sfc") == null,
+                        "an alias to a character no longer there finds nothing");
+                    AssertEqual(0, sync.Warnings.FindAll(line => line.Contains(" moved to ")).Count,
+                        "and nothing warns of a move");
+                }
+                finally
+                {
+                    ClearManager();
+                }
             }
         }
 

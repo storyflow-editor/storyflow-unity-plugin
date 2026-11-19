@@ -1255,7 +1255,7 @@ namespace StoryFlow.Execution
         /// </summary>
         internal string ResolveCharacterKey(string idOrPath)
         {
-            return ResolveCharacterKeyIn(externalCharacterIdBridge, externalCharacters, idOrPath, this);
+            return ResolveCharacterKeyIn(externalCharacterIdBridge, externalCharacters, idOrPath, this, Project);
         }
 
         /// <summary>
@@ -1273,7 +1273,10 @@ namespace StoryFlow.Execution
         ///    below (which normally misses too), so the caller's path field
         ///    (<see cref="ResolveCharacterRef"/>) or the existing missing-character
         ///    behavior takes over — never a crash.
-        ///  - anything else: NormalizeCharacterPath, exactly as before P4.
+        ///  - anything else: NormalizeCharacterPath, exactly as before P4. When no character
+        ///    has that key, a key a character had before it moved or was renamed in StoryFlow
+        ///    Editor answers the key it has now (<paramref name="project"/>'s
+        ///    CharacterAliases), with a warning once a game run.
         ///
         /// A null <paramref name="warnLatch"/> logs EVERY time — the DA access layer's
         /// null-latch precedent: out of dialogue there is no context to own the
@@ -1283,7 +1286,8 @@ namespace StoryFlow.Execution
             Dictionary<string, string> bridge,
             Dictionary<string, StoryFlowCharacterData> characters,
             string idOrPath,
-            StoryFlowExecutionContext warnLatch)
+            StoryFlowExecutionContext warnLatch,
+            StoryFlowProjectAsset project)
         {
             if (StoryFlowCharacterTokens.IsCharacterIdRef(idOrPath))
             {
@@ -1306,7 +1310,11 @@ namespace StoryFlow.Execution
                 }
             }
 
-            return StoryFlowPathNormalizer.NormalizeCharacterPath(idOrPath);
+            var key = StoryFlowPathNormalizer.NormalizeCharacterPath(idOrPath);
+            var moved = project != null && characters != null
+                ? project.MovedCharacterKey(key, characters.ContainsKey)
+                : null;
+            return moved ?? key;
         }
 
         /// <summary>

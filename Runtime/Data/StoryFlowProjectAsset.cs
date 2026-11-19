@@ -156,7 +156,10 @@ namespace StoryFlow.Data
         [NonSerialized] private Dictionary<string, string> _characterIdBridge;
         [NonSerialized] private Dictionary<string, Dictionary<string, string>> _languageStrings;
 
-        /// <summary>The old script paths that have warned this game run: each warns once a run.</summary>
+        /// <summary>
+        /// The old script paths and character keys that have warned this game run, each with its kind: each warns once
+        /// a run.
+        /// </summary>
         private static readonly HashSet<string> WarnedOldPaths = new HashSet<string>(StringComparer.Ordinal);
 
         [Serializable]
@@ -262,8 +265,8 @@ namespace StoryFlow.Data
         }
 
         /// <summary>
-        /// A game run starts with no old path warned. Unity calls this as play starts, with domain reload off too, when
-        /// statics would otherwise carry over from the last run.
+        /// A game run starts with no old path or key warned. Unity calls this as play starts, with domain reload off
+        /// too, when statics would otherwise carry over from the last run.
         /// </summary>
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetWarnedOldPaths()
@@ -471,11 +474,7 @@ namespace StoryFlow.Data
 
             var moved = ScriptAliases.Find(alias => alias.From == path);
             if (moved == null || !Scripts.TryGetValue(moved.To, out asset)) return null;
-            if (WarnedOldPaths.Add(path))
-            {
-                Debug.LogWarning($"[StoryFlow] Script \"{path}\" moved to \"{moved.To}\" in StoryFlow Editor. The " +
-                                 "old path still finds it, but update the reference to the new path.");
-            }
+            WarnMovedOnce("Script", path, moved.To);
             return asset;
         }
 
@@ -484,9 +483,43 @@ namespace StoryFlow.Data
             return GlobalVariables.TryGetValue(id, out var variable) ? variable : null;
         }
 
+        /// <summary>
+        /// The character asset at a record key ("characters/hero.sfc"). When no character has the key, one a character
+        /// had before it moved or was renamed in StoryFlow Editor finds that character, as GetScriptByPath finds a
+        /// moved script.
+        /// </summary>
         public StoryFlowCharacterAsset GetCharacterAsset(string normalizedPath)
         {
-            return Characters.TryGetValue(normalizedPath, out var asset) ? asset : null;
+            if (Characters.TryGetValue(normalizedPath, out var asset)) return asset;
+
+            string moved = MovedCharacterKey(normalizedPath, Characters.ContainsKey);
+            return moved != null ? Characters[moved] : null;
+        }
+
+        /// <summary>
+        /// The key a character has now for key, one it had before it moved or was renamed in StoryFlow Editor
+        /// (<see cref="CharacterAliases"/>), with a warning naming both once a game run. Null when no character moved
+        /// from key, or when a character has key itself: a real character always wins. holdsCharacter tells the keys
+        /// that hold one.
+        /// </summary>
+        internal string MovedCharacterKey(string key, Predicate<string> holdsCharacter)
+        {
+            if (holdsCharacter(key)) return null;
+            var moved = CharacterAliases.Find(alias => alias.From == key);
+            if (moved == null || !holdsCharacter(moved.To)) return null;
+            WarnMovedOnce("Character", key, moved.To);
+            return moved.To;
+        }
+
+        /// <summary>
+        /// Warns that oldPath, the path of a script or character (kind) that moved to newPath in StoryFlow Editor, was
+        /// used, unless it has warned this game run.
+        /// </summary>
+        private static void WarnMovedOnce(string kind, string oldPath, string newPath)
+        {
+            if (!WarnedOldPaths.Add(kind + " " + oldPath)) return;
+            Debug.LogWarning($"[StoryFlow] {kind} \"{oldPath}\" moved to \"{newPath}\" in StoryFlow Editor. The old " +
+                             "path still finds it, but update the reference to the new path.");
         }
 
         public StoryFlowDataAssetAsset GetDataAsset(string assetId)
