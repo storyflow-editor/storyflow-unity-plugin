@@ -132,7 +132,10 @@ namespace StoryFlow
         /// </summary>
         public event Action OnExecutionSettled;
 
-        /// <summary>Fired when execution enters a new script via RunScript. Parameter: script path.</summary>
+        /// <summary>
+        /// Fired when execution enters a new script via RunScript. Parameter: script path, the one the script has now
+        /// even when the Run Script names a path it had before it moved, as OnScriptEnded names it.
+        /// </summary>
         public event Action<string> OnScriptStarted;
 
         /// <summary>Fired when execution returns from a script via RunScript. Parameter: script path.</summary>

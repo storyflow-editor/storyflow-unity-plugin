@@ -1107,8 +1107,8 @@ namespace StoryFlow
                     moved.Remove(key);
                     continue;
                 }
-                Debug.Log($"[StoryFlow] Save load put character \"{key}\" at \"{to}\", where it moved in StoryFlow " +
-                          "Editor.");
+                Debug.Log($"[StoryFlow] Loading the save put character \"{key}\" at \"{to}\", where it moved in " +
+                          "StoryFlow Editor.");
             }
             return moved;
         }

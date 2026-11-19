@@ -105,6 +105,7 @@ namespace StoryFlow.Tests
             Run(nameof(MissingScriptIsReportedAtBuildTime), MissingScriptIsReportedAtBuildTime);
             Run(nameof(OldPathStartsMovedScript), OldPathStartsMovedScript);
             Run(nameof(RotatedAliasNeverRevives), RotatedAliasNeverRevives);
+            Run(nameof(ScriptEventsNameTheCurrentPath), ScriptEventsNameTheCurrentPath);
             Run(nameof(RealScriptWinsOverAnAlias), RealScriptWinsOverAnAlias);
             Run(nameof(OldCharacterPathFindsMovedCharacter), OldCharacterPathFindsMovedCharacter);
             Run(nameof(RealCharacterWinsOverAnAlias), RealCharacterWinsOverAnAlias);
@@ -3350,6 +3351,45 @@ namespace StoryFlow.Tests
             }
         }
 
+        private static void ScriptEventsNameTheCurrentPath()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA, line: "main")
+                    .Script("scripts/intro.json", IdB, ends: true));
+                // intro moves to act1, while legacy's Run Script still names its old path
+                var project = sync.Sync(new SyncBuild().Script("scripts/main.json", IdA, line: "main")
+                    .Script("act1/intro.json", IdB, ends: true)
+                    .Script("scripts/legacy.json", IdC, runs: "scripts/intro.json"));
+
+                StartPlaying();
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    var started = new List<string>();
+                    var ended = new List<string>();
+                    component.OnScriptStarted += started.Add;
+                    component.OnScriptEnded += ended.Add;
+                    component.StartDialogue("scripts/legacy.json");
+
+                    AssertEqual("scripts/legacy.json|act1/intro.json", string.Join("|", started),
+                        "a Run Script naming the old path starts the script under the path it has now");
+                    AssertEqual("act1/intro.json", string.Join("|", ended),
+                        "and ends it under the same path, so a host pairing the two by path finds the pair");
+
+                    started.Clear();
+                    component.StartDialogue("scripts/intro.json");
+                    AssertEqual("act1/intro.json", string.Join("|", started),
+                        "starting the old path directly names the current path too");
+                }
+                finally
+                {
+                    ClearManager();
+                }
+            }
+        }
+
         private static void RealScriptWinsOverAnAlias()
         {
             // A swap leaves an alias each way while both paths hold scripts, and an alias can lead to a script that is
@@ -3559,7 +3599,7 @@ namespace StoryFlow.Tests
                     AssertEqual(3, Coins(manager, Villain), "the villain, which did not move, loads at its own key");
                     AssertTrue(!manager.GetCharacterPaths().Contains("characters/hero.sfc"),
                         "nothing loads at the old key");
-                    string put = "[StoryFlow] Save load put character \"characters/hero.sfc\" at " +
+                    string put = "[StoryFlow] Loading the save put character \"characters/hero.sfc\" at " +
                         "\"characters/heroes/hero.sfc\", where it moved in StoryFlow Editor.";
                     AssertEqual(1, sync.Logs.FindAll(line => line == put).Count, "the log names both keys");
                     AssertEqual(warnings, sync.Warnings.Count,
@@ -3619,8 +3659,9 @@ namespace StoryFlow.Tests
                         "a save holding a alone loads");
                     AssertEqual(11, Coins(manager, CharacterA), "at a, the key a character has");
                     AssertEqual(2, Coins(manager, CharacterB), "not at b, where its alias leads");
-                    AssertEqual(0, sync.Logs.FindAll(line => line.StartsWith("[StoryFlow] Save load put character",
-                        StringComparison.Ordinal)).Count, "no saved character moves");
+                    AssertEqual(0, sync.Logs.FindAll(line =>
+                            line.StartsWith("[StoryFlow] Loading the save put character", StringComparison.Ordinal))
+                        .Count, "no saved character moves");
                 }
                 finally
                 {
@@ -3655,8 +3696,9 @@ namespace StoryFlow.Tests
                         AssertEqual(7, Coins(manager, Hero),
                             "two saved keys that lead to one character each stay at their own key, in either order");
                     }
-                    AssertEqual(0, sync.Logs.FindAll(line => line.StartsWith("[StoryFlow] Save load put character",
-                        StringComparison.Ordinal)).Count, "so neither moves");
+                    AssertEqual(0, sync.Logs.FindAll(line =>
+                            line.StartsWith("[StoryFlow] Loading the save put character", StringComparison.Ordinal))
+                        .Count, "so neither moves");
 
                     manager.ResetRuntimeCharacters();
                     AssertTrue(manager.ImportState(SaveHolding(manager, ("characters/b.sfc", 6))),
@@ -4499,8 +4541,8 @@ namespace StoryFlow.Tests
             public readonly List<(string Path, string Id)> Scripts = new List<(string Path, string Id)>();
 
             /// <summary>
-            /// What a script's start leads to, by its path: a line it shows or a script it runs, so a test can tell
-            /// which script plays. A script with neither has a start node that leads nowhere.
+            /// What a script's start leads to, by its path: a line it shows, a script it runs or, with neither, an End
+            /// node, so a test can tell which script plays. A script not here has a start node that leads nowhere.
             /// </summary>
             public readonly Dictionary<string, (string Line, string Runs)> Starts =
                 new Dictionary<string, (string Line, string Runs)>();
@@ -4554,12 +4596,13 @@ namespace StoryFlow.Tests
             public readonly List<string> SkippedSources = new List<string>();
 
             /// <summary>
-            /// A script whose start leads to a line showing line, or to a Run Script of the path runs.
+            /// A script whose start leads to a line showing line, to a Run Script of the path runs or, when it ends,
+            /// to an End node.
             /// </summary>
-            public SyncBuild Script(string path, string id, string line = null, string runs = null)
+            public SyncBuild Script(string path, string id, string line = null, string runs = null, bool ends = false)
             {
                 Scripts.Add((path, id));
-                if (line != null || runs != null) Starts[path] = (line, runs);
+                if (line != null || runs != null || ends) Starts[path] = (line, runs);
                 return this;
             }
 
@@ -4662,7 +4705,9 @@ namespace StoryFlow.Tests
                             ["0"] = new JObject { ["type"] = "start", ["id"] = "0" },
                             ["next"] = start.Line != null
                                 ? new JObject { ["type"] = "dialogue", ["id"] = "next", ["text"] = "line" }
-                                : new JObject { ["type"] = "runScript", ["id"] = "next", ["script"] = start.Runs }
+                                : start.Runs != null
+                                    ? new JObject { ["type"] = "runScript", ["id"] = "next", ["script"] = start.Runs }
+                                    : new JObject { ["type"] = "end", ["id"] = "next" }
                         };
                         if (start.Line != null)
                             script["strings"] = new JObject { ["en"] = new JObject { ["line"] = start.Line } };

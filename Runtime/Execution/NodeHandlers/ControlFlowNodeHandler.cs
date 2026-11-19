@@ -378,7 +378,8 @@ namespace StoryFlow.Execution.NodeHandlers
             context.ClearNodeRuntimeStates();
 
             component.Trace($"SCRIPT CALL \"{scriptId}\"");
-            component.NotifyScriptStarted(scriptId);
+            // The path the script has now, which an old path the node names leads to, as its OnScriptEnded names it
+            component.NotifyScriptStarted(targetScript.ScriptPath);
 
             // Process the start node
             if (startNode != null)
