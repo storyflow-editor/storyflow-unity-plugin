@@ -27,6 +27,28 @@ namespace StoryFlow.Data
         /// </summary>
         [HideInInspector] public string ImportedSourceHash;
 
+        /// <summary>
+        /// project.json's projectId of the project <see cref="OwnedEntries"/> belongs to: empty before its first
+        /// reconciling sync.
+        /// </summary>
+        [HideInInspector] public string SyncedProjectId;
+
+        /// <summary>
+        /// metadata.modified of the last build reconciled, kept so an older build never moves or removes anything.
+        /// </summary>
+        [HideInInspector] public string LastReconciledExport;
+
+        /// <summary>
+        /// The shape the ownership record was written in: 1 from the first reconciling sync, 0 before it.
+        /// </summary>
+        [HideInInspector] public int RecordVersion;
+
+        /// <summary>
+        /// The ownership record: every asset this project's syncs made, by StoryFlow Editor identity, so a later sync
+        /// can move what moved and remove what was deleted.
+        /// </summary>
+        [HideInInspector] public List<StoryFlowOwnedEntry> OwnedEntries = new();
+
         [Header("Startup")]
         public StoryFlowScriptAsset StartupScript;
 
@@ -59,6 +81,18 @@ namespace StoryFlow.Data
         /// fall-back-to-paths posture.
         /// </summary>
         public List<CharacterIdEntry> CharacterIdEntries = new();
+
+        /// <summary>
+        /// A script's old path to its path now, for scripts moved or renamed in StoryFlow Editor, so an old path still
+        /// finds the script. Both in the key form <see cref="GetScriptByPath"/> looks up ("scripts/main.json").
+        /// </summary>
+        public List<PathAlias> ScriptAliases = new();
+
+        /// <summary>
+        /// A character's old record key to its record key now, for characters moved or renamed in StoryFlow Editor, so
+        /// a save holding the old key still finds the character. Both in the form <see cref="Characters"/> is keyed by.
+        /// </summary>
+        public List<PathAlias> CharacterAliases = new();
 
         public List<GlobalVariableEntry> GlobalVariableEntries = new();
         public List<GlobalStringEntry> GlobalStringEntries = new();
@@ -148,6 +182,14 @@ namespace StoryFlow.Data
         {
             public string Id;
             public string Path;
+        }
+
+        /// <summary>One old script path or character key, and the one it leads to now.</summary>
+        [Serializable]
+        public class PathAlias
+        {
+            public string From;
+            public string To;
         }
 
         [Serializable]
@@ -611,5 +653,49 @@ namespace StoryFlow.Data
         }
 
         #endregion
+    }
+
+    /// <summary>The kind of StoryFlow Editor item an ownership record entry stands for.</summary>
+    public enum StoryFlowOwnedKind
+    {
+        Script,
+        Character,
+        DataAsset,
+        Media
+    }
+
+    /// <summary>
+    /// One asset Live Sync made for this project, in the ownership record later syncs reconcile from: the identity finds
+    /// the item in the next build, so a sync can move what moved and remove what was deleted.
+    /// </summary>
+    [Serializable]
+    public class StoryFlowOwnedEntry
+    {
+        public StoryFlowOwnedKind Kind;
+
+        /// <summary>
+        /// The item's StoryFlow Editor identity: a script's id, a character's or Data Asset's da_ id, a media path.
+        /// </summary>
+        public string Identity;
+
+        /// <summary>
+        /// Where the item was in the build the entry was last written from: a script's path in the key form
+        /// <see cref="StoryFlowProjectAsset.GetScriptByPath"/> looks up, a character's record key, a media path. A Data
+        /// Asset's is its id: it has no path of its own.
+        /// </summary>
+        public string SourcePath;
+
+        /// <summary>
+        /// The GUID of the asset the sync made for the item. A plain string on purpose: an object reference would make
+        /// Project.asset a dependency of every asset the record lists, and removals find an asset's users through
+        /// AssetDatabase.GetDependencies, so the project would read as a user of everything.
+        /// </summary>
+        public string Guid;
+
+        /// <summary>Media only: the content hash of the file, which recognizes a renamed one.</summary>
+        public string ContentHash;
+
+        /// <summary>True while the asset could not be removed yet because something still uses it.</summary>
+        public bool Pending;
     }
 }
