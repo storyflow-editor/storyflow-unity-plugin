@@ -312,6 +312,14 @@ namespace StoryFlow.Editor
         // single-run, non-reentrant assumption as the two caches above.
         private static bool ForceRewrite;
 
+        // The run's StoryFlowReconcile, which follows what was moved and deleted in StoryFlow
+        // Editor, for the outermost run only. A nested run, which a postprocessor starts from
+        // inside the outer run's ImportAsset, never reconciles and is refused nothing: it
+        // imports as every run did before the reconcile. Saved and restored with the per-run
+        // state above; RunDepth counts the runs under way.
+        private static StoryFlowReconcile Reconciling;
+        private static int RunDepth;
+
         // ================================================================
         // Main Entry Point
         // ================================================================
@@ -350,8 +358,8 @@ namespace StoryFlow.Editor
         {
             report = new StoryFlowImportReport();
 
-            // All three pieces of per-run state are saved on the way in and put back on the
-            // way out, because a run can start while another is still going: Unity runs asset
+            // Every piece of per-run state is saved on the way in and put back on the way
+            // out, because a run can start while another is still going: Unity runs asset
             // postprocessors from inside ImportAsset, and this package ships one that
             // re-imports, which any build directory living under Assets/ will reach.
             //
@@ -365,10 +373,14 @@ namespace StoryFlow.Editor
             var previousMediaHashes = new Dictionary<string, string>(MediaContentHashes, StringComparer.Ordinal);
             var previousSettled = new HashSet<string>(SettledMediaDestinations, StringComparer.Ordinal);
             bool previousForce = ForceRewrite;
+            var previousReconciling = Reconciling;
+            bool outermost = RunDepth == 0;
 
             MediaContentHashes.Clear();
             SettledMediaDestinations.Clear();
             ForceRewrite = force;
+            Reconciling = null;
+            RunDepth++;
             IDisposable contentUpdate = null;
 
             try
@@ -403,10 +415,6 @@ namespace StoryFlow.Editor
                 string charactersDir = outputPath;
                 string mediaImagesDir = outputPath;
                 string mediaAudioDir = outputPath;
-                // Data assets are the one family named by ID rather than by source path, so
-                // they get their own folder instead of mirroring a build-directory structure
-                // they do not have.
-                string dataAssetsDir = CombineAssetPath(outputPath, "DataAssets");
 
                 // Condensed forms feed the project asset's certification: a change to any of these
                 // files has to invalidate the project hash even when project.json itself is untouched.
@@ -415,6 +423,12 @@ namespace StoryFlow.Editor
                 string dataAssetsCondensed = string.Empty;
 
                 contentUpdate = StoryFlowManager.Instance?.BeginContentUpdate(AssetDatabase.LoadAssetAtPath<StoryFlowProjectAsset>(CombineAssetPath(outputPath, "Project.asset")));
+
+                // Before anything is created, with the ownership record as the last sync left it: a
+                // move fails onto a path the import has already taken, and the per-script import below
+                // would give a moved script a fresh asset.
+                if (outermost)
+                    Reconciling = StoryFlowReconcile.Begin(buildDirectory, outputPath, report);
 
                 // --- Read global variables ---
                 var globalVariableEntries = new List<StoryFlowProjectAsset.GlobalVariableEntry>();
@@ -510,6 +524,8 @@ namespace StoryFlow.Editor
                             string normalizedPath = StoryFlowPathNormalizer.NormalizeCharacterPath(charProp.Name);
                             var charObj = charProp.Value as JObject;
                             if (charObj == null) continue;
+                            if (RefusedByReconcile(StoryFlowOwnedKind.Character, normalizedPath, charactersDir))
+                                continue;
 
                             var charAsset = ImportCharacter(
                                 normalizedPath, charObj, charStringLookup, charAssetLookup,
@@ -606,9 +622,10 @@ namespace StoryFlow.Editor
                         {
                             var assetObj = assetProp.Value as JObject;
                             if (assetObj == null) continue;
+                            if (RefusedByReconcile(StoryFlowOwnedKind.DataAsset, assetProp.Name, outputPath)) continue;
 
                             dataAssetReferences.Add(
-                                ImportDataAsset(assetProp.Name, assetObj, dataAssetsDir, report));
+                                ImportDataAsset(assetProp.Name, assetObj, outputPath, report));
                         }
                     }
                 }
@@ -861,7 +878,8 @@ namespace StoryFlow.Editor
                     JObject scriptJson = JObject.Parse(scriptJsonText);
 
                     // Script path as used by runtime (forward slashes, lowercase)
-                    string scriptKey = relativeScriptPath.Replace("\\", "/").ToLowerInvariant();
+                    string scriptKey = ScriptKey(relativeScriptPath);
+                    if (RefusedByReconcile(StoryFlowOwnedKind.Script, scriptKey, scriptsDir)) continue;
 
                     // Import the script
                     var scriptAsset = ImportScript(
@@ -947,18 +965,36 @@ namespace StoryFlow.Editor
                 if (isNewProject)
                     AssetDatabase.CreateAsset(projectAsset, projectAssetPath);
 
+                string CertifiedProject() => CertifyProject(
+                    projectJson.ToString(Newtonsoft.Json.Formatting.None),
+                    globalVariablesCondensed, charactersCondensed, dataAssetsCondensed,
+                    characterIndexCondensed, localizationCondensed, projectAsset);
+
                 CommitAsset(
                     projectAsset, projectAssetPath,
                     projectAsset.ImportedSourceHash,
-                    CertifyProject(
-                        projectJson.ToString(Newtonsoft.Json.Formatting.None),
-                        globalVariablesCondensed, charactersCondensed, dataAssetsCondensed,
-                        characterIndexCondensed, localizationCondensed, projectAsset),
+                    CertifiedProject(),
                     isNewProject,
                     hash => projectAsset.ImportedSourceHash = hash,
                     report);
 
                 AssetDatabase.Refresh();
+
+                // Removals come once the project above no longer lists the assets they take. The
+                // record they leave is written as the project always is, checked out under version
+                // control, and is part of the certified payload, so a sync that changed only the
+                // record still writes it. Not after a refused write, which would only be refused again.
+                if (Reconciling != null && Reconciling.AfterImport(projectAsset) &&
+                    !HasFailureAt(report, projectAssetPath))
+                {
+                    CommitAsset(
+                        projectAsset, projectAssetPath,
+                        projectAsset.ImportedSourceHash,
+                        CertifiedProject(),
+                        false,
+                        hash => projectAsset.ImportedSourceHash = hash,
+                        report);
+                }
 
                 AssignDefaultProject(projectAsset, report);
 
@@ -982,6 +1018,8 @@ namespace StoryFlow.Editor
             {
                 contentUpdate?.Dispose();
                 ForceRewrite = previousForce;
+                Reconciling = previousReconciling;
+                RunDepth--;
 
                 MediaContentHashes.Clear();
                 foreach (var pair in previousMediaHashes)
@@ -1048,6 +1086,27 @@ namespace StoryFlow.Editor
             }
         }
 
+        /// <summary>
+        /// True when this run's reconcile refuses the import the item of kind at sourcePath, its
+        /// build path, made under outputPath: an asset of another item stays where the item's asset
+        /// goes, or another moved item claimed that path. The reconcile reports it as the item's
+        /// failure, so the item is imported by a later sync instead.
+        /// </summary>
+        private static bool RefusedByReconcile(StoryFlowOwnedKind kind, string sourcePath, string outputPath)
+        {
+            return Reconciling != null &&
+                   Reconciling.Refuses(kind, sourcePath, ItemAssetPath(kind, sourcePath, outputPath));
+        }
+
+        private static bool HasFailureAt(StoryFlowImportReport report, string path)
+        {
+            foreach (var failure in report.Failures)
+            {
+                if (string.Equals(failure.Path, path, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
         // ================================================================
         // Script Import
         // ================================================================
@@ -1056,9 +1115,7 @@ namespace StoryFlow.Editor
             string scriptPath, JObject scriptJson, string buildDirectory,
             string scriptsDir, string imagesDir, string audioDir, StoryFlowImportReport report)
         {
-            // Preserve folder structure: "scripts/hello/main_menu.json" → "Scripts/scripts/hello/main_menu.asset"
-            string relativePath = scriptPath.Replace("\\", "/").Replace(".json", "");
-            string assetPath = CombineAssetPath(scriptsDir, relativePath + ".asset");
+            string assetPath = ItemAssetPath(StoryFlowOwnedKind.Script, scriptPath, scriptsDir);
             EnsureDirectory(AssetParentFolder(assetPath));
 
             var scriptAsset = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(assetPath);
@@ -1142,9 +1199,7 @@ namespace StoryFlow.Editor
             string buildDirectory, string charactersDir, string imagesDir,
             StoryFlowImportReport report)
         {
-            // Preserve folder structure: "scripts\newfile.sfc" → "Characters/scripts/newfile.asset"
-            string relativePath = normalizedPath.Replace("\\", "/").Replace(".sfc", "");
-            string assetPath = CombineAssetPath(charactersDir, relativePath + ".asset");
+            string assetPath = ItemAssetPath(StoryFlowOwnedKind.Character, normalizedPath, charactersDir);
             EnsureDirectory(AssetParentFolder(assetPath));
 
             var charAsset = AssetDatabase.LoadAssetAtPath<StoryFlowCharacterAsset>(assetPath);
@@ -1255,9 +1310,9 @@ namespace StoryFlow.Editor
         /// creating a second one and orphaning the first.
         /// </summary>
         private static StoryFlowDataAssetAsset ImportDataAsset(
-            string assetId, JObject assetObj, string dataAssetsDir, StoryFlowImportReport report)
+            string assetId, JObject assetObj, string outputPath, StoryFlowImportReport report)
         {
-            string assetPath = CombineAssetPath(dataAssetsDir, assetId + ".asset");
+            string assetPath = ItemAssetPath(StoryFlowOwnedKind.DataAsset, assetId, outputPath);
             EnsureDirectory(AssetParentFolder(assetPath));
 
             var dataAsset = AssetDatabase.LoadAssetAtPath<StoryFlowDataAssetAsset>(assetPath);
@@ -1737,6 +1792,10 @@ namespace StoryFlow.Editor
             string buildDirectory, string relativePath, string imagesDir, StoryFlowImportReport report)
         {
             string sourcePath = Path.Combine(buildDirectory, relativePath);
+            // Another item's asset stays at the destination this sync: neither the copy nor the
+            // fallback below may hand it to this one.
+            if (RefusedByReconcile(StoryFlowOwnedKind.Media, relativePath, imagesDir))
+                return null;
             if (!File.Exists(sourcePath))
             {
                 // Fallback: asset may already exist from a previous full sync (data-only sync)
@@ -1820,6 +1879,9 @@ namespace StoryFlow.Editor
             string buildDirectory, string relativePath, string audioDir, StoryFlowImportReport report)
         {
             string sourcePath = Path.Combine(buildDirectory, relativePath);
+            // See ImportImageAsset: another item's asset stays at the destination this sync.
+            if (RefusedByReconcile(StoryFlowOwnedKind.Media, relativePath, audioDir))
+                return null;
             if (!File.Exists(sourcePath))
             {
                 // Fallback: asset may already exist from a previous full sync (data-only sync)
@@ -2262,7 +2324,7 @@ namespace StoryFlow.Editor
         /// An unreadable or missing path answers false: this is a corroborating check, and
         /// it must never be the thing that invents a failure.
         /// </summary>
-        private static bool IsReadOnlyOnDisk(string path)
+        internal static bool IsReadOnlyOnDisk(string path)
         {
             try
             {
@@ -2283,7 +2345,7 @@ namespace StoryFlow.Editor
         /// True when Unity has a version control provider (Perforce, Plastic, or a custom
         /// plugin) configured and connected for this project.
         /// </summary>
-        private static bool HasActiveVersionControl()
+        internal static bool HasActiveVersionControl()
         {
             return UnityEditor.VersionControl.Provider.enabled &&
                    UnityEditor.VersionControl.Provider.isActive;
@@ -2554,7 +2616,7 @@ namespace StoryFlow.Editor
             }
         }
 
-        private static string CachedFileHash(string path)
+        internal static string CachedFileHash(string path)
         {
             if (MediaContentHashes.TryGetValue(path, out var cached))
                 return cached;
@@ -2756,6 +2818,26 @@ namespace StoryFlow.Editor
               .Append('/').Append(asset.LanguageStringEntries.Count);
 
             AppendResolvedAssets(sb, asset.ResolvedAssetEntries);
+
+            // The ownership record, which a sync writes after its removals: a sync that changed
+            // nothing but the record must not compare equal and skip its write. Left out until
+            // the first reconciling sync, so a project that never reconciled certifies as before.
+            if (asset.RecordVersion != 0)
+            {
+                sb.Append("\n#record=").Append(asset.RecordVersion)
+                  .Append('/').Append(asset.SyncedProjectId).Append('/').Append(asset.LastReconciledExport);
+                foreach (var entry in asset.OwnedEntries)
+                {
+                    sb.Append('\n').Append(entry.Kind).Append('|').Append(entry.Identity)
+                      .Append('|').Append(entry.SourcePath).Append('|').Append(entry.Guid)
+                      .Append('|').Append(entry.ContentHash).Append('|').Append(entry.Pending);
+                }
+                foreach (var alias in asset.ScriptAliases)
+                    sb.Append("\n#scriptAlias=").Append(alias.From).Append('|').Append(alias.To);
+                foreach (var alias in asset.CharacterAliases)
+                    sb.Append("\n#characterAlias=").Append(alias.From).Append('|').Append(alias.To);
+            }
+
             sb.Append(ParseSchemaToken());
             return ComputeTextHash(sb.ToString());
         }
@@ -2818,13 +2900,49 @@ namespace StoryFlow.Editor
         }
 
         /// <summary>
+        /// Where the import puts the asset of the item of kind at sourcePath, under outputPath,
+        /// keeping the build's folder structure: a script at its key without ".json"
+        /// ("scripts/hello/main_menu.json" makes "scripts/hello/main_menu.asset"), a character at
+        /// its record key without ".sfc" and a media file at its path as it is. Data Assets are
+        /// the one family named by id rather than by source path, so they get their own folder
+        /// instead of mirroring a build-directory structure they do not have.
+        /// </summary>
+        internal static string ItemAssetPath(StoryFlowOwnedKind kind, string sourcePath, string outputPath)
+        {
+            switch (kind)
+            {
+                case StoryFlowOwnedKind.Script:
+                    return CombineAssetPath(outputPath, ScriptKey(sourcePath).Replace(".json", "") + ".asset");
+                case StoryFlowOwnedKind.Character:
+                    return CombineAssetPath(outputPath, sourcePath.Replace("\\", "/").Replace(".sfc", "") + ".asset");
+                case StoryFlowOwnedKind.DataAsset:
+                    return CombineAssetPath(CombineAssetPath(outputPath, "DataAssets"), sourcePath + ".asset");
+                default:
+                    return CombineAssetPath(outputPath, sourcePath.Replace("\\", "/"));
+            }
+        }
+
+        /// <summary>A script's key, the path the runtime looks it up by: forward slashes, lowercase.</summary>
+        internal static string ScriptKey(string scriptPath)
+        {
+            return scriptPath.Replace("\\", "/").ToLowerInvariant();
+        }
+
+        /// <summary>True for a media path the import makes an asset of: an image or audio file.</summary>
+        internal static bool IsMediaFile(string path)
+        {
+            string extension = Path.GetExtension(path);
+            return ImageExtensions.Contains(extension) || AudioExtensions.Contains(extension);
+        }
+
+        /// <summary>
         /// Path.Combine for AssetDatabase paths: normalizes both halves and joins them with
         /// a forward slash. Path.Combine is deliberately not used for the join — it throws
         /// the directory away entirely when the second argument is rooted, and the relative
         /// path here comes out of externally authored JSON, so a leading slash would silently
         /// turn "Assets/StoryFlow" + "/media/x.png" into a write outside the output folder.
         /// </summary>
-        private static string CombineAssetPath(string directory, string relative)
+        internal static string CombineAssetPath(string directory, string relative)
         {
             string dir = ToAssetPath(directory) ?? string.Empty;
             string rel = ToAssetPath(relative) ?? string.Empty;
@@ -2848,7 +2966,7 @@ namespace StoryFlow.Editor
         /// before the split; the result is normalized again because Windows hands back
         /// backslashes regardless of what went in.
         /// </summary>
-        private static string AssetParentFolder(string assetPath)
+        internal static string AssetParentFolder(string assetPath)
         {
             return ToAssetPath(Path.GetDirectoryName(ToAssetPath(assetPath)));
         }
@@ -2859,7 +2977,7 @@ namespace StoryFlow.Editor
         /// Path.GetDirectoryName hands back platform separators that IsValidFolder and
         /// CreateFolder do not accept.
         /// </summary>
-        private static void EnsureDirectory(string path)
+        internal static void EnsureDirectory(string path)
         {
             path = ToAssetPath(path);
             if (string.IsNullOrEmpty(path)) return;

@@ -137,6 +137,10 @@ namespace StoryFlow.Editor
                                 (report.HasFailures
                                     ? "\n\nStill stale on disk:\n" + string.Join("\n", report.Failures)
                                     : "");
+                // What the sync moved, removed and kept, or why it did neither
+                var reconcileLines = report.ReconcileLines();
+                if (reconcileLines.Count > 0)
+                    statusMessage += "\n\n" + string.Join("\n", reconcileLines);
                 statusType = report.HasFailures ? MessageType.Error : MessageType.Info;
 
                 // Ping the created asset in the Project window

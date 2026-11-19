@@ -623,6 +623,9 @@ namespace StoryFlow.Editor
                 {
                     AddLog($"Import complete: {counts} — {report.Summarize()}");
                 }
+                // What the sync moved, removed and kept, or why it did neither
+                foreach (string line in report.ReconcileLines())
+                    AddLog("  " + line);
 
                 // Ping the project asset so the user can see it in the Project window
                 EditorGUIUtility.PingObject(projectAsset);

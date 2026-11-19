@@ -95,6 +95,55 @@ namespace StoryFlow.Editor
         public int FailedCount => MediaFailed + AssetsFailed;
         public bool HasFailures => FailedCount > 0;
 
+        // What the sync did with the assets earlier syncs made (StoryFlowReconcile): one sentence per asset, naming it
+        // by its path.
+
+        /// <summary>Assets moved to where their item is now.</summary>
+        public List<string> Moved { get; } = new List<string>();
+
+        /// <summary>
+        /// Assets removed: their item was deleted in StoryFlow Editor, or the asset is an older copy of one.
+        /// </summary>
+        public List<string> Removed { get; } = new List<string>();
+
+        /// <summary>Assets the sync could not move or remove, each saying why and what still uses it.</summary>
+        public List<string> Kept { get; } = new List<string>();
+
+        /// <summary>Assets moved out of the output folder by hand, which syncs leave alone from now on.</summary>
+        public List<string> Released { get; } = new List<string>();
+
+        /// <summary>Old script paths and character keys that now lead to where their item moved.</summary>
+        public List<string> Aliased { get; } = new List<string>();
+
+        /// <summary>Null when the sync reconciled, else a sentence naming the gate that stopped it.</summary>
+        public string NotReconciledReason { get; internal set; }
+
+        /// <summary>
+        /// True when the reason was already shown this editor session: a build from an older StoryFlow Editor says so
+        /// once a session. Summarize and ReconcileLines leave it out then.
+        /// </summary>
+        public bool ReasonAlreadyShown { get; internal set; }
+
+        /// <summary>Assets earlier syncs left behind that the ownership record does not list.</summary>
+        public int Leftovers { get; internal set; }
+
+        /// <summary>
+        /// Every line of the reconcile for a window to show: why nothing was reconciled, unless it was shown already
+        /// this session, then what was moved, removed, kept, released and aliased.
+        /// </summary>
+        public List<string> ReconcileLines()
+        {
+            var lines = new List<string>();
+            if (NotReconciledReason != null && !ReasonAlreadyShown)
+                lines.Add("Nothing was moved or removed. " + NotReconciledReason);
+            lines.AddRange(Moved);
+            lines.AddRange(Removed);
+            lines.AddRange(Kept);
+            lines.AddRange(Released);
+            lines.AddRange(Aliased);
+            return lines;
+        }
+
         public void RecordMediaWritten(string destinationPath)
         {
             if (ClaimMediaPath(destinationPath)) MediaWritten++;
@@ -148,11 +197,26 @@ namespace StoryFlow.Editor
 
         /// <summary>
         /// "12 written, 40 up to date, 2 failed" — the line every caller appends to its own
-        /// message so no log claims an unqualified success while files are still stale.
+        /// message so no log claims an unqualified success while files are still stale. What the
+        /// sync moved, removed, kept, released and aliased follows when there is any ("12 written,
+        /// 40 up to date, 0 failed, 2 moved, 1 kept"), and "nothing moved or removed" when it did
+        /// not reconcile; the lines themselves are in ReconcileLines.
         /// </summary>
         public string Summarize()
         {
-            return $"{WrittenCount} written, {UpToDateCount} up to date, {FailedCount} failed";
+            string summary = $"{WrittenCount} written, {UpToDateCount} up to date, {FailedCount} failed" +
+                             Counted(Moved.Count, "moved") + Counted(Removed.Count, "removed") +
+                             Counted(Kept.Count, "kept") + Counted(Released.Count, "released") +
+                             Counted(Aliased.Count, "aliased") +
+                             Counted(Leftovers, Leftovers == 1 ? "leftover" : "leftovers");
+            if (NotReconciledReason != null && !ReasonAlreadyShown)
+                summary += ", nothing moved or removed";
+            return summary;
+        }
+
+        private static string Counted(int count, string what)
+        {
+            return count > 0 ? $", {count} {what}" : "";
         }
     }
 }
