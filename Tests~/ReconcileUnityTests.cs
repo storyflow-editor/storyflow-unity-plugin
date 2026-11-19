@@ -164,10 +164,16 @@ public class ReconcileUnityTests
             "and the import makes the moved script a new asset at its path");
         CollectionAssert.Contains(report.Kept,
             "Kept " + b + ": it was deleted in StoryFlow Editor, but Unity refused to remove it.");
-        Assert.IsTrue(report.Kept.Exists(line => line.StartsWith("Kept " + c + ": its item is now at act1/c.json. " +
-            "The sync could not move it there because Unity refused to move it", StringComparison.Ordinal) &&
-            line.EndsWith(", nor remove it because Unity refused to remove it.", StringComparison.Ordinal)),
-            "both refusals are listed: " + string.Join(" | ", report.Kept));
+        // Kept and listed, both refusals named. MoveAsset may answer a processor's FailedMove with an error or with
+        // nothing, and the move's refusal reads accordingly.
+        string keptC = report.Kept.Find(line =>
+            line.StartsWith("Kept " + c + ": its item is now at act1/c.json. ", StringComparison.Ordinal));
+        Assert.IsNotNull(keptC, "c's old asset is listed as kept: " + string.Join(" | ", report.Kept));
+        Assert.IsTrue(keptC.Contains("The sync could not move it there because Unity refused to move it") ||
+            keptC.Contains("The sync could not move it there because Unity did not move it"),
+            "the refused move is named: " + keptC);
+        StringAssert.EndsWith(", nor remove it because Unity refused to remove it.", keptC,
+            "and so is the refused removal");
         Assert.AreEqual(0, report.Moved.Count + report.Removed.Count, "nothing moved or removed");
         Assert.IsTrue(project.OwnedEntries.Exists(item => item.Identity == IdB && item.Pending), "b stays pending");
         Assert.IsTrue(project.OwnedEntries.Exists(item => item.Identity == IdC && item.Pending && item.Guid == cGuid),

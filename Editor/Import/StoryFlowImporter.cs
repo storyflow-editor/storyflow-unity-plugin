@@ -386,8 +386,10 @@ namespace StoryFlow.Editor
             try
             {
                 // Normalized once, here: past this point every path derived from outputPath is
-                // already in AssetDatabase form, so even plain string concatenation is safe.
-                outputPath = ToAssetPath(outputPath);
+                // already in AssetDatabase form, so even plain string concatenation is safe. A
+                // trailing slash, as a user may type the folder, is dropped: "Assets/StoryFlow/"
+                // names the same folder, and the reconcile tells what is in it by that prefix.
+                outputPath = ToAssetPath(outputPath)?.TrimEnd('/');
 
                 if (!Directory.Exists(buildDirectory))
                     throw new DirectoryNotFoundException($"Build directory not found: {buildDirectory}");

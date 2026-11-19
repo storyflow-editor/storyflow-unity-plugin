@@ -87,6 +87,7 @@ namespace StoryFlow.Tests
             Run(nameof(CurrentSourceKeepsItsAsset), CurrentSourceKeepsItsAsset);
             Run(nameof(RemovedScriptTakesItsMediumAlong), RemovedScriptTakesItsMediumAlong);
             Run(nameof(EmptiedFoldersArePruned), EmptiedFoldersArePruned);
+            Run(nameof(TrailingSlashNamesTheSameOutputFolder), TrailingSlashNamesTheSameOutputFolder);
         }
 
         // Fixture builds in the shapes StoryFlow Editor exports, with single quotes for readability: ReadBuild writes
@@ -2568,6 +2569,34 @@ namespace StoryFlow.Tests
             }
         }
 
+        private static void TrailingSlashNamesTheSameOutputFolder()
+        {
+            using (var sync = new SyncFixture())
+            {
+                // The output folder as a user may type it in the Live Sync or Import window.
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/intro.json", IdA)
+                    .Script("scripts/side.json", IdB), "Assets/StoryFlow/", out _);
+                string from = SyncOutput + "/scripts/intro.asset";
+                string guid = AssetDatabase.AssetPathToGUID(from);
+                string side = SyncOutput + "/scripts/side.asset";
+
+                var project = sync.Sync(new SyncBuild().Script("act1/intro.json", IdA), @"Assets\StoryFlow\",
+                    out var report);
+
+                AssertEqual(0, report.Released.Count, "every asset is in the output folder: " +
+                    string.Join("|", report.Released));
+                AssertEqual(SyncOutput + "/act1/intro.asset", AssetDatabase.GUIDToAssetPath(guid),
+                    "the moved script keeps its asset");
+                AssertEqual("Moved " + from + " to " + SyncOutput + "/act1/intro.asset.",
+                    string.Join("|", report.Moved), "and the report says so");
+                AssertTrue(!File.Exists(side), "the deleted script's asset goes");
+                AssertEqual(1, report.Removed.Count, "one removal");
+                AssertTrue(!AssetDatabase.IsValidFolder(SyncOutput + "/scripts"), "the folder they left is pruned");
+                AssertEqual(guid, FindEntry(project.OwnedEntries, IdA)?.Guid, "the record follows the script");
+                AssertTrue(!Lists(project.OwnedEntries, IdB), "and forgets the deleted one");
+            }
+        }
+
         private static void EmptiedFoldersArePruned()
         {
             using (var sync = new SyncFixture())
@@ -2819,10 +2848,14 @@ namespace StoryFlow.Tests
             public StoryFlowProjectAsset Sync(SyncBuild build) => Sync(build, out _);
 
             public StoryFlowProjectAsset Sync(SyncBuild build, out StoryFlowImportReport report)
+                => Sync(build, SyncOutput, out report);
+
+            /// <summary>Syncs into the output folder as the caller names it, Assets/StoryFlow as typed.</summary>
+            public StoryFlowProjectAsset Sync(SyncBuild build, string outputPath, out StoryFlowImportReport report)
             {
                 string folder = Path.Combine(Root, "build");
                 build.WriteTo(folder);
-                return StoryFlowImporter.ImportProject(folder, SyncOutput, out report);
+                return StoryFlowImporter.ImportProject(folder, outputPath, out report);
             }
 
             /// <summary>The user's scene holds the asset at path, by its GUID.</summary>
