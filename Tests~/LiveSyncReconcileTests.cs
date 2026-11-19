@@ -97,6 +97,7 @@ namespace StoryFlow.Tests
 
             Run(nameof(RemovedScriptRefusesToStart), RemovedScriptRefusesToStart);
             Run(nameof(EveryKeptDeletedScriptIsMarked), EveryKeptDeletedScriptIsMarked);
+            Run(nameof(KeptCopyOfAMovedScriptNamesWhereItIs), KeptCopyOfAMovedScriptNamesWhereItIs);
             Run(nameof(DeletedScriptKeptWhilePlayingIsMarked), DeletedScriptKeptWhilePlayingIsMarked);
             Run(nameof(DeletedScriptKeptBeforeTheImportIsMarked), DeletedScriptKeptBeforeTheImportIsMarked);
             Run(nameof(KeptMarkSurvivesARefusedRewrite), KeptMarkSurvivesARefusedRewrite);
@@ -2091,8 +2092,8 @@ namespace StoryFlow.Tests
                     ": it was deleted in StoryFlow Editor, but its file is read-only." + NotMarked),
                     "listed, its mark not written either: " + string.Join("|", report.Kept));
                 AssertTrue(report.Kept.Contains("Kept " + c + ": its item is now at act1/c.json, but the sync could " +
-                    "neither move it there nor remove it because its file is read-only."),
-                    "listed: " + string.Join("|", report.Kept));
+                    "neither move it there nor remove it because its file is read-only." + NotMarked),
+                    "listed, the mark every kept script gets not written either: " + string.Join("|", report.Kept));
                 AssertTrue(FindEntry(project.OwnedEntries, IdB)?.Pending == true, "the deleted script stays pending");
                 var copies = project.OwnedEntries.FindAll(entry => entry.Identity == IdC);
                 AssertTrue(copies.Exists(entry =>
@@ -3012,8 +3013,99 @@ namespace StoryFlow.Tests
                     "file is read-only." + NotMarked), "its line says so: " + string.Join("|", report.Kept));
                 AssertTrue(!report.HasFailures,
                     "which is no failure of the import: " + string.Join("|", report.Failures));
-                AssertTrue(File.Exists(moved) && !Marked(moved),
-                    "a kept copy of a script the build still has is not marked: its script was not deleted");
+                AssertTrue(File.Exists(moved) && Marked(moved),
+                    "so is a kept copy of a script the build still has, which would play the script's old content");
+                AssertEqual("act1/moved.json", LivePathOf(moved), "with the path its script has now");
+                AssertTrue(string.IsNullOrEmpty(LivePathOf(used)) && string.IsNullOrEmpty(LivePathOf(vetoed)),
+                    "while a deleted script's mark names none");
+            }
+        }
+
+        private static void KeptCopyOfAMovedScriptNamesWhereItIs()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA, line: "main")
+                    .Script("scripts/moved.json", IdE, line: "old"));
+                string moved = SyncOutput + "/scripts/moved.asset";
+                string place = SyncOutput + "/act1/moved.asset";
+                var copy = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(moved);
+                string guid = AssetDatabase.AssetPathToGUID(moved);
+                sync.UserSceneUses(moved);
+                // The script moves, but its asset can't follow: the import makes it anew, and the scene holds the copy
+                EditorStubs.RefusedMoves.Add(moved);
+                var build = new SyncBuild().Script("scripts/main.json", IdA, line: "main")
+                    .Script("act1/moved.json", IdE, line: "new");
+                var project = sync.Sync(build, out var report);
+
+                AssertTrue(copy.RemovedFromStoryFlowEditor, "the kept copy is marked");
+                AssertEqual("act1/moved.json", copy.LiveScriptPath, "with the path its script has now");
+                AssertTrue(report.Kept.Exists(line =>
+                        line.StartsWith("Kept " + moved + ": ", StringComparison.Ordinal) &&
+                        !line.EndsWith(NotMarked, StringComparison.Ordinal)),
+                    "listed, its mark written: " + string.Join("|", report.Kept));
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    var errors = new List<string>();
+                    component.OnError += errors.Add;
+                    component.Script = copy;
+                    component.StartDialogue();
+                    AssertEqual(Guard + " uses an older copy of the script scripts/moved.json, now at " +
+                        "act1/moved.json. Choose that script instead.", string.Join("|", errors),
+                        "starting it says where its script is now, not that it was deleted");
+                    AssertTrue(!component.IsDialogueActive(), "and plays nothing old");
+                }
+                finally
+                {
+                    ClearManager();
+                }
+
+                // The same build again: the mark is there already
+                EditorStubs.Calls.Clear();
+                sync.Sync(build);
+                AssertEqual(0, EditorStubs.CountCalls("SaveAssetIfDirty:" + moved), "so nothing is written");
+
+                // The script moves on, to act2: the kept copy's mark follows it, written again
+                EditorStubs.Calls.Clear();
+                build = new SyncBuild().Script("scripts/main.json", IdA, line: "main")
+                    .Script("act2/moved.json", IdE, line: "new");
+                sync.Sync(build);
+                place = SyncOutput + "/act2/moved.asset";
+                AssertEqual("act2/moved.json", copy.LiveScriptPath, "the mark names where the script is now");
+                AssertEqual(1, EditorStubs.CountCalls("SaveAssetIfDirty:" + moved), "written once");
+
+                // A move it can't write, its file read-only with no version control: it names what its file holds
+                SetReadOnly(moved, true);
+                sync.Sync(new SyncBuild().Script("scripts/main.json", IdA, line: "main")
+                    .Script("act3/moved.json", IdE, line: "new"));
+                AssertTrue(copy.RemovedFromStoryFlowEditor && copy.LiveScriptPath == "act2/moved.json",
+                    "a refused rewrite leaves the mark as its file holds it: " + copy.LiveScriptPath);
+                SetReadOnly(moved, false);
+                sync.Sync(build);
+                AssertEqual("act2/moved.json", copy.LiveScriptPath, "back at act2, as the file says");
+
+                // The current copy is deleted by hand: the kept one carries its script again, and the import clears
+                // the mark as it writes the script into it
+                AssertTrue(AssetDatabase.DeleteAsset(place), "the user deletes the current copy");
+                EditorStubs.RefusedMoves.Clear();
+                project = sync.Sync(build);
+                AssertEqual(place, AssetDatabase.GUIDToAssetPath(guid), "the kept copy moves to its script's path");
+                AssertTrue(!copy.RemovedFromStoryFlowEditor && string.IsNullOrEmpty(copy.LiveScriptPath),
+                    "unmarked, the path its mark named cleared with it");
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    component.Script = copy;
+                    component.StartDialogue();
+                    AssertEqual("new", component.GetCurrentDialogue()?.Text, "the scene's copy plays the script now");
+                }
+                finally
+                {
+                    ClearManager();
+                }
             }
         }
 
@@ -3125,6 +3217,12 @@ namespace StoryFlow.Tests
         private static bool Marked(string path)
         {
             return AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(path)?.RemovedFromStoryFlowEditor == true;
+        }
+
+        /// <summary>The path the removed mark of the script asset at path names, its script's now.</summary>
+        private static string LivePathOf(string path)
+        {
+            return AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(path)?.LiveScriptPath;
         }
 
         private static void RestoredScriptClearsMark()
@@ -3796,7 +3894,8 @@ namespace StoryFlow.Tests
                 string oldScript = SyncOutput + "/Scripts/SF_main.asset";
                 string oldCharacter = SyncOutput + "/Characters/SF_Char_hero.asset";
                 string oldImage = SyncOutput + "/Media/Images/bg.png";
-                CreateStubScript(oldScript);
+                // An older copy of the script the build has at act1/main.json, sharing no node id with it
+                CreateStubScript(oldScript).ScriptPath = "act1/main.json";
                 StubFolder(SyncOutput + "/Characters");
                 AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<StoryFlowCharacterAsset>(), oldCharacter);
                 StubFolder(SyncOutput + "/Media/Images");
@@ -3822,6 +3921,22 @@ namespace StoryFlow.Tests
                     "the unused character goes, and the folder it emptied");
                 AssertTrue(File.Exists(oldScript) && Marked(oldScript),
                     "the script the old project asset holds stays, marked removed");
+                AssertEqual("act1/main.json", LivePathOf(oldScript),
+                    "unpaired, its mark names its own path, which a current script has");
+                SetManagerProject(project);
+                try
+                {
+                    var component = Holder(Guard);
+                    var errors = new List<string>();
+                    component.OnError += errors.Add;
+                    component.StartDialogue(AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(oldScript));
+                    AssertEqual(Guard + " uses an older copy of the script act1/main.json. Choose that script instead.",
+                        string.Join("|", errors), "starting it names the script, whose path did not change");
+                }
+                finally
+                {
+                    ClearManager();
+                }
                 AssertTrue(File.Exists(oldImage), "the image is listed only");
             }
         }
@@ -4256,7 +4371,10 @@ namespace StoryFlow.Tests
                     "written as the import writes an asset, checked out first");
                 AssertTrue(File.Exists(twin) && Marked(twin) && File.Exists(currentTwin) && !Marked(currentTwin),
                     "so does one whose pair is in use too, and the pair stays as it was");
+                AssertEqual("act1/twin.json", LivePathOf(twin), "its mark naming its pair's path, its script's now");
                 AssertTrue(File.Exists(vetoed) && Marked(vetoed), "so does one whose removal is refused");
+                AssertTrue(string.IsNullOrEmpty(LivePathOf(side)) && string.IsNullOrEmpty(LivePathOf(vetoed)),
+                    "a deleted script's mark names no path");
                 string keptSide = "Kept " + side + ": an earlier sync left it behind, but " + UserScene +
                     " still uses it.";
                 AssertEqual(keptSide + "|Kept " + twin + ": an earlier sync left it behind, but " + UserScene +
@@ -4276,6 +4394,10 @@ namespace StoryFlow.Tests
                     AssertTrue(errors.Count == 1 && !component.IsDialogueActive(),
                         "starting the kept script refuses instead of playing its old content: " +
                         string.Join("|", errors));
+                    component.StartDialogue(AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(twin));
+                    AssertEqual(Guard + " uses an older copy of the script scripts/twin.json, now at act1/twin.json. " +
+                        "Choose that script instead.", errors.Count == 2 ? errors[1] : string.Join("|", errors),
+                        "and so does the older copy, naming where its script is now");
                 }
                 finally
                 {

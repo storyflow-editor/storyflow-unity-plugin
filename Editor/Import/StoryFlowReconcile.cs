@@ -32,9 +32,10 @@ namespace StoryFlow.Editor
     /// through version control when Unity has a provider, else to the trash. While the editor plays, removals wait for
     /// the next sync. It prunes the folders that emptied, writes the record and the aliases onto the project asset,
     /// counts what imports from before the record left (StoryFlowLeftovers) and logs the report. An asset it keeps goes
-    /// back in the record pending, and the report says why. A script deleted in StoryFlow Editor that it keeps,
-    /// whatever keeps it, is marked removed, so starting it refuses; the import clears the mark when the script comes
-    /// back. Nothing is moved or removed past a read-only file without version control or an asset modification
+    /// back in the record pending, and the report says why. A script asset it keeps, whatever keeps it, is marked
+    /// removed, so starting it refuses: its script was deleted in StoryFlow Editor, or it is an older copy of a script
+    /// the build still has, whose path the mark names. The import clears the mark when it writes a script into the
+    /// asset again. Nothing is moved or removed past a read-only file without version control or an asset modification
     /// processor's refusal.
     /// </summary>
     internal sealed class StoryFlowReconcile
@@ -274,7 +275,7 @@ namespace StoryFlow.Editor
                             AddCandidate(entry, GoneWhy(entry));
                     }
                     Remove();
-                    MarkKeptDeletedScripts();
+                    MarkKeptScripts();
                     PruneFolders(_touchedFolders, _outputPath);
                     foreach (var entry in _plan.Releases)
                     {
@@ -957,21 +958,40 @@ namespace StoryFlow.Editor
         }
 
         /// <summary>
-        /// Marks every script asset the sync keeps whose script was deleted in StoryFlow Editor, whatever keeps it, so
-        /// starting it refuses instead of playing its old content. A kept copy of a script the build still has stays
-        /// unmarked: its script was not deleted. A mark that can't be written is said in the asset's Kept line.
+        /// Marks every script asset the sync keeps, whatever keeps it, so starting it refuses instead of playing its
+        /// old content: one whose script was deleted in StoryFlow Editor, and a kept copy of a script the build still
+        /// has, whose mark names the path that script has now. A mark that can't be written is said in the asset's
+        /// Kept line.
         /// </summary>
-        private void MarkKeptDeletedScripts()
+        private void MarkKeptScripts()
         {
             foreach (var entry in _keptEntries)
             {
-                if (entry.Kind != StoryFlowOwnedKind.Script || IsItemOfBuild(entry)) continue;
+                if (entry.Kind != StoryFlowOwnedKind.Script) continue;
                 string path = AssetPathOf(entry);
-                if (path == null || StoryFlowImporter.MarkRemovedFromStoryFlowEditor(path, _report)) continue;
+                if (path == null ||
+                    StoryFlowImporter.MarkRemovedFromStoryFlowEditor(path, _report, ScriptPathNow(entry)))
+                {
+                    continue;
+                }
                 string listed = "Kept " + path + ": ";
                 int line = _report.Kept.FindIndex(kept => kept.StartsWith(listed, StringComparison.Ordinal));
                 if (line >= 0) _report.Kept[line] += NotMarked;
             }
+        }
+
+        /// <summary>
+        /// The path the build gives the script of a script entry, as GetScriptByPath looks it up, or null when its
+        /// script is gone from the build.
+        /// </summary>
+        private string ScriptPathNow(StoryFlowOwnedEntry entry)
+        {
+            foreach (var (path, id) in _build.Scripts)
+            {
+                if (string.Equals(id, entry.Identity, StringComparison.OrdinalIgnoreCase))
+                    return StoryFlowImporter.ScriptKey(path);
+            }
+            return null;
         }
 
         /// <summary>

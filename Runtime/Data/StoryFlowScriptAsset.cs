@@ -19,8 +19,9 @@ namespace StoryFlow.Data
         /// </summary>
         [HideInInspector] public string ImportedSourceHash;
 
-        // Set by a sync, never in the inspector: see RemovedFromStoryFlowEditor.
+        // Set by a sync, never in the inspector: see RemovedFromStoryFlowEditor and LiveScriptPath.
         [SerializeField, HideInInspector] private bool removedFromStoryFlowEditor;
+        [SerializeField, HideInInspector] private string liveScriptPath;
 
         [SerializeField] private List<SerializedNode> serializedNodes = new();
         [SerializeField] private List<StoryFlowConnection> connections = new();
@@ -119,11 +120,20 @@ namespace StoryFlow.Data
         public List<StoryFlowFlowDef> Flows => flows;
 
         /// <summary>
-        /// True for a script deleted in StoryFlow Editor whose asset a sync kept because something in the project still
-        /// uses it. Its content is what it was before the delete, so starting it refuses instead of playing it. The
-        /// sync that brings the script back, restored in StoryFlow Editor, clears it.
+        /// True for a script asset a sync or Clean Up Leftovers kept, mostly because something in the project still
+        /// uses it, though StoryFlow Editor no longer has its script here: the script was deleted there, or the asset
+        /// is an older copy of a script that is now elsewhere (<see cref="LiveScriptPath"/>). Its content is out of
+        /// date, so starting it refuses instead of playing it. The import that writes a script into the asset again,
+        /// restored in StoryFlow Editor or carried on there, clears it.
         /// </summary>
         public bool RemovedFromStoryFlowEditor => removedFromStoryFlowEditor;
+
+        /// <summary>
+        /// For a script asset marked <see cref="RemovedFromStoryFlowEditor"/> that is an older copy of a script
+        /// StoryFlow Editor still has, that script's path now, the key GetScriptByPath looks up ("act1/intro.json").
+        /// Empty for a script deleted in StoryFlow Editor, and for an asset not marked.
+        /// </summary>
+        public string LiveScriptPath => liveScriptPath;
 
         public Dictionary<string, StoryFlowNode> Nodes
         {
@@ -387,8 +397,15 @@ namespace StoryFlow.Data
 
         public void SetFlows(List<StoryFlowFlowDef> flowDefs) => flows = flowDefs;
 
-        /// <summary>Sets or clears <see cref="RemovedFromStoryFlowEditor"/>.</summary>
-        public void SetRemovedFromStoryFlowEditor(bool removed) => removedFromStoryFlowEditor = removed;
+        /// <summary>
+        /// Sets or clears <see cref="RemovedFromStoryFlowEditor"/>, with the path the script of a marked older copy has
+        /// now (<see cref="LiveScriptPath"/>), none for a deleted script. Clearing the mark clears the path.
+        /// </summary>
+        public void SetRemovedFromStoryFlowEditor(bool removed, string livePath = null)
+        {
+            removedFromStoryFlowEditor = removed;
+            liveScriptPath = removed && !string.IsNullOrEmpty(livePath) ? livePath : null;
+        }
 
         /// <summary>
         /// Drops every cache built over the serialized data, so the next read builds it again from that data. For the

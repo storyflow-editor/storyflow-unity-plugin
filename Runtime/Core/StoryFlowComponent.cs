@@ -289,13 +289,12 @@ namespace StoryFlow
 
         private void StartDialogueInternal(StoryFlowScriptAsset script)
         {
-            // Deleted in StoryFlow Editor, and kept by a sync only because something still uses it, so its content is
-            // out of date. Refused before anything else, so a dialogue already running goes on.
+            // Kept by a sync or Clean Up Leftovers though StoryFlow Editor no longer has its script here, deleted
+            // there or now elsewhere, so its content is out of date. Refused before anything else, so a dialogue
+            // already running goes on.
             if (script.RemovedFromStoryFlowEditor)
             {
-                BroadcastError($"The script {script.ScriptPath} was deleted in StoryFlow Editor, but " +
-                               $"{HierarchyPath()} still uses it. Choose another script or restore it in StoryFlow " +
-                               "Editor.");
+                BroadcastError(RemovedScriptError(script));
                 return;
             }
 
@@ -383,6 +382,24 @@ namespace StoryFlow
                 StopDialogue();
         }
         private bool IsCurrentDialogueSession(ulong generation) => _isDialogueActive && dialogueLifecycleGeneration == generation;
+
+        /// <summary>
+        /// Why a script asset marked removed from StoryFlow Editor does not start, naming what this component should
+        /// hold instead: the script where it is now, for an older copy of one, else another or the script restored.
+        /// </summary>
+        private string RemovedScriptError(StoryFlowScriptAsset script)
+        {
+            string live = script.LiveScriptPath;
+            if (string.IsNullOrEmpty(live))
+            {
+                return $"The script {script.ScriptPath} was deleted in StoryFlow Editor, but {HierarchyPath()} still " +
+                       "uses it. Choose another script or restore it in StoryFlow Editor.";
+            }
+            string copyOf = string.IsNullOrEmpty(script.ScriptPath) || script.ScriptPath == live
+                ? live
+                : $"{script.ScriptPath}, now at {live}";
+            return $"{HierarchyPath()} uses an older copy of the script {copyOf}. Choose that script instead.";
+        }
 
         /// <summary>
         /// Selects a dialogue option by its ID, advancing execution along the option's edge.

@@ -1127,8 +1127,8 @@ namespace StoryFlow.Editor
 
             scriptAsset.ScriptPath = scriptPath;
             scriptAsset.StartNodeId = scriptJson.Value<string>("startNode") ?? "0";
-            // Every script the build lists plays: one deleted in StoryFlow Editor and kept with the removed mark takes
-            // its asset back, unmarked, once it is restored there
+            // Every script the build lists plays: an asset kept with the removed mark, its script deleted in StoryFlow
+            // Editor or moved, takes a script back unmarked, the path its mark named cleared with it
             scriptAsset.SetRemovedFromStoryFlowEditor(false);
 
             // Parse nodes
@@ -1194,22 +1194,25 @@ namespace StoryFlow.Editor
         }
 
         /// <summary>
-        /// Marks the script asset at assetPath as removed from StoryFlow Editor: its script was deleted there, but the
-        /// sync kept the asset. Starting it now refuses instead of playing its old content. Written as every imported
-        /// asset is (CommitAsset): checked out under version control, refused when read-only and skipped once the
-        /// asset holds the mark. True when the asset holds the mark. A write refused or failed leaves the mark as it
-        /// was, so an asset an earlier sync marked keeps it even when a forced import cannot write it again. Saying a
-        /// mark could not be set is the caller's, and it is no failure of the import. ImportScript clears the mark
-        /// when the script comes back.
+        /// Marks the script asset at assetPath as removed from StoryFlow Editor: its script was deleted there, or, with
+        /// livePath, it is an older copy of the script now at livePath, but the sync or Clean Up Leftovers kept the
+        /// asset. Starting it now refuses instead of playing its old content, naming livePath when there is one.
+        /// Written as every imported asset is (CommitAsset): checked out under version control, refused when read-only
+        /// and skipped once the asset holds the mark. True when the asset holds a mark. A write refused or failed
+        /// leaves the mark as it was, so an asset an earlier sync marked keeps it even when a forced import cannot
+        /// write it again. Saying a mark could not be set is the caller's, and it is no failure of the import.
+        /// ImportScript clears the mark when the import writes a script into the asset again.
         /// </summary>
-        internal static bool MarkRemovedFromStoryFlowEditor(string assetPath, StoryFlowImportReport report)
+        internal static bool MarkRemovedFromStoryFlowEditor(string assetPath, StoryFlowImportReport report,
+            string livePath = null)
         {
             var scriptAsset = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(assetPath);
             if (scriptAsset == null) return false;
 
             bool wasMarked = scriptAsset.RemovedFromStoryFlowEditor;
+            string wasLive = scriptAsset.LiveScriptPath;
             var outcome = new StoryFlowImportReport();
-            scriptAsset.SetRemovedFromStoryFlowEditor(true);
+            scriptAsset.SetRemovedFromStoryFlowEditor(true, livePath);
             CommitAsset(
                 scriptAsset, assetPath,
                 scriptAsset.ImportedSourceHash,
@@ -1221,7 +1224,7 @@ namespace StoryFlow.Editor
             {
                 // As its file holds it. A failed save leaves the asset dirty, and a later save of the project writes
                 // what the asset holds then.
-                scriptAsset.SetRemovedFromStoryFlowEditor(wasMarked);
+                scriptAsset.SetRemovedFromStoryFlowEditor(wasMarked, wasLive);
                 return wasMarked;
             }
 
@@ -2775,15 +2778,18 @@ namespace StoryFlow.Editor
         }
 
         /// <summary>
-        /// The certified payload for a script asset kept with the removed mark: the mark and the script's path. The
-        /// JSON it was built from has left the build, so there is nothing else to certify. It carries no parse-schema
-        /// token either: nothing the schema governs is parsed again for a kept asset, so a plugin upgrade that bumps
-        /// it leaves the asset alone. It never equals an imported script's payload, which starts with that JSON, so
+        /// The certified payload for a script asset kept with the removed mark: the mark and the script's path, and for
+        /// an older copy the path its script has now, so a mark naming another path is written again. A deleted
+        /// script's payload is what it always was, so an asset an earlier sync marked is not rewritten. The JSON it was
+        /// built from has left the build, so there is nothing else to certify. It carries no parse-schema token
+        /// either: nothing the schema governs is parsed again for a kept asset, so a plugin upgrade that bumps it
+        /// leaves the asset alone. It never equals an imported script's payload, which starts with that JSON, so
         /// neither the write that sets the mark nor the one that clears it is skipped as unchanged.
         /// </summary>
         private static string CertifyRemovedScript(StoryFlowScriptAsset asset)
         {
-            return ComputeTextHash("#removedFromStoryFlowEditor=" + asset.ScriptPath);
+            string live = string.IsNullOrEmpty(asset.LiveScriptPath) ? "" : "#liveScriptPath=" + asset.LiveScriptPath;
+            return ComputeTextHash("#removedFromStoryFlowEditor=" + asset.ScriptPath + live);
         }
 
         /// <summary>

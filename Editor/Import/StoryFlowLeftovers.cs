@@ -561,8 +561,8 @@ namespace StoryFlow.Editor
         }
 
         /// <summary>
-        /// Lists the target leftover as kept, saying why: a script is marked removed first, and its line says so when
-        /// the mark could not be written.
+        /// Lists the target leftover as kept, saying why: a script is marked removed first, naming the path its script
+        /// has now when it is an older copy of a current one, and its line says so when the mark could not be written.
         /// </summary>
         private static void Keep(Target target, string blocker, StoryFlowImportReport report)
         {
@@ -570,11 +570,32 @@ namespace StoryFlow.Editor
             string path = AssetDatabase.GUIDToAssetPath(target.Guid);
             string line = $"Kept {path}: {LeftBehind}, but {blocker}.";
             if (target.Leftover.Kind == StoryFlowOwnedKind.Script &&
-                !StoryFlowImporter.MarkRemovedFromStoryFlowEditor(path, report))
+                !StoryFlowImporter.MarkRemovedFromStoryFlowEditor(path, report, ScriptPathNow(target, path)))
             {
                 line += StoryFlowReconcile.NotMarked;
             }
             report.Kept.Add(line);
+        }
+
+        /// <summary>
+        /// The path of the current script the target leftover script, now at path, is an older copy of: its pair's
+        /// while the project still holds the pair, else its own when a script of the project has it. Null for a script
+        /// deleted in StoryFlow Editor.
+        /// </summary>
+        private static string ScriptPathNow(Target target, string path)
+        {
+            var project = target.Project;
+            if (target.PairGuid != null)
+            {
+                var pair = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(
+                    AssetDatabase.GUIDToAssetPath(target.PairGuid));
+                if (pair != null && Holds(project, pair)) return pair.ScriptPath;
+            }
+            string own = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(path)?.ScriptPath;
+            return !string.IsNullOrEmpty(own) &&
+                   project.ScriptReferences.Exists(reference => reference.Path == own && reference.Asset != null)
+                ? own
+                : null;
         }
 
         /// <summary>The folder the target leftover was in held an asset that moved or went.</summary>
