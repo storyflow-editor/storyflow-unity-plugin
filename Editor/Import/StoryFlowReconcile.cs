@@ -16,7 +16,8 @@ namespace StoryFlow.Editor
     /// makes each item, AfterImport once the import has saved what it made. A nested run never reconciles.
     ///
     /// Begin reads the build and checks the gates that need no import: a build that lists its contents with valid ids
-    /// and paths inside it, not older than the last one reconciled, every listed script read and parsed. Then it plans
+    /// and paths inside it and has both sidecars, not older than the last one reconciled, whose export skipped no
+    /// source it could not read, every listed script read and parsed. Then it plans
     /// (StoryFlowReconcilePlanner) and moves, before the per-script import would give a moved script a fresh asset:
     /// each asset of an item gone from the build that holds a path the build gives another item is moved aside, then
     /// each moved asset goes to its item's path with AssetDatabase.MoveAsset, which keeps its GUID and .meta, so
@@ -208,6 +209,12 @@ namespace StoryFlow.Editor
                 _report.ReasonAlreadyShown = _olderEditor && SessionState.GetBool(OlderEditorNoteKey, false);
                 return;
             }
+            // What the export could not read is missing from the build as if deleted in StoryFlow Editor
+            if (_build.SkippedSources.Count > 0)
+            {
+                _report.NotReconciledReason = SkippedSentence(_build.SkippedSources);
+                return;
+            }
             string unread = FirstUnreadScript();
             if (unread != null)
             {
@@ -303,6 +310,20 @@ namespace StoryFlow.Editor
                 default:
                     return "The build is older than the last one synced, so it removes nothing newer.";
             }
+        }
+
+        /// <summary>
+        /// Why a build whose export skipped sources it could not read reconciles nothing: the first of them, and how
+        /// many more.
+        /// </summary>
+        private static string SkippedSentence(List<string> skipped)
+        {
+            int more = skipped.Count - 1;
+            return more == 0
+                ? $"StoryFlow Editor could not read {skipped[0]} when it exported this build. Fix it in StoryFlow " +
+                  "Editor, then sync again."
+                : $"StoryFlow Editor could not read {skipped[0]} and {more} more {(more == 1 ? "file" : "files")} " +
+                  "when it exported this build. Fix them in StoryFlow Editor, then sync again.";
         }
 
         /// <summary>

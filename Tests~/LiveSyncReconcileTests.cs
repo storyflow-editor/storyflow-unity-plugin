@@ -22,6 +22,7 @@ namespace StoryFlow.Tests
             Run(nameof(BuildInfoReadsContents), BuildInfoReadsContents);
             Run(nameof(BuildInfoWithoutContentsIsOld), BuildInfoWithoutContentsIsOld);
             Run(nameof(BuildInfoThatCannotBeReadWholeThrows), BuildInfoThatCannotBeReadWholeThrows);
+            Run(nameof(BuildInfoReadsSkippedSources), BuildInfoReadsSkippedSources);
             Run(nameof(OwnershipRecordStartsEmpty), OwnershipRecordStartsEmpty);
             Run(nameof(StubMoveKeepsGuid), StubMoveKeepsGuid);
             Run(nameof(StubDeleteAndTrashRemoveTheAsset), StubDeleteAndTrashRemoveTheAsset);
@@ -73,6 +74,8 @@ namespace StoryFlow.Tests
             Run(nameof(OlderBuildRemovesNothing), OlderBuildRemovesNothing);
             Run(nameof(DataOnlyHoldsMedia), DataOnlyHoldsMedia);
             Run(nameof(TornBuildRemovesNothing), TornBuildRemovesNothing);
+            Run(nameof(BuildMissingASidecarReconcilesNothing), BuildMissingASidecarReconcilesNothing);
+            Run(nameof(SkippedSourcesReconcileNothing), SkippedSourcesReconcileNothing);
             Run(nameof(UnreadableBuildInfoStopsOnlyTheReconcile), UnreadableBuildInfoStopsOnlyTheReconcile);
             Run(nameof(BlockedMoveFallsBackToCreate), BlockedMoveFallsBackToCreate);
             Run(nameof(OldEditorBuildLogsOnce), OldEditorBuildLogsOnce);
@@ -291,6 +294,16 @@ namespace StoryFlow.Tests
                 ("data-assets.json is not JSON", "data-assets.json", smallProject, EmptyCharacterIndex, "{'dataAssets':"),
                 ("data-assets.json has no dataAssets object", "data-assets.json", smallProject, EmptyCharacterIndex,
                     "{'localizationVersion':2}"),
+                // Every export that lists its contents writes both sidecars before project.json: a build without one
+                // is damaged, and read as it is it would take every character or Data Asset for deleted
+                ("character-index.json is missing", "character-index.json", smallProject, null, EmptyDataAssets),
+                ("data-assets.json is missing", "data-assets.json", smallProject, EmptyCharacterIndex, null),
+                ("skippedSources is not a list", "project.json",
+                    smallProject.Replace("'contents'", "'skippedSources':'characters/hero.sfc','contents'"),
+                    EmptyCharacterIndex, EmptyDataAssets),
+                ("a skipped source is not a path", "project.json",
+                    smallProject.Replace("'contents'", "'skippedSources':[{}],'contents'"),
+                    EmptyCharacterIndex, EmptyDataAssets),
             };
             foreach (var (what, file, project, characterIndex, dataAssets) in refusals)
             {
@@ -300,6 +313,26 @@ namespace StoryFlow.Tests
                 AssertTrue(refused != null, what + ": the read is refused");
                 AssertTrue(refused != null && refused.Message.Contains(file), what + ": the reason names " + file);
             }
+        }
+
+        private static void BuildInfoReadsSkippedSources()
+        {
+            string Project(string skipped) => "{'projectId':'" + ReconcileProjectId + "'," + skipped +
+                "'contents':{'scripts':[{'path':'scripts/main.json','id':'fedcba9876543210fedcba9876543210'}]," +
+                "'media':[]}}";
+            // The export writes the key only when it skipped a source it could not read
+            AssertEqual(0, ReadBuild(Project(""), EmptyCharacterIndex, EmptyDataAssets).SkippedSources.Count,
+                "a build without the key skipped nothing");
+            AssertEqual(0, ReadBuild(Project("'skippedSources':[],"), EmptyCharacterIndex, EmptyDataAssets)
+                .SkippedSources.Count, "nor does one whose list is empty");
+            AssertEqual(0, ReadBuild(Project("'skippedSources':null,"), EmptyCharacterIndex, EmptyDataAssets)
+                .SkippedSources.Count, "nor one whose key holds nothing");
+            var info = ReadBuild(Project("'skippedSources':['global-variables.json','characters/hero.sfc'],"),
+                EmptyCharacterIndex, EmptyDataAssets);
+            AssertEqual("global-variables.json|characters/hero.sfc", string.Join("|", info.SkippedSources),
+                "each source the export skipped, in its order and as written");
+            AssertTrue(!ReadBuild(OlderBuild).HasContents && ReadBuild(OlderBuild).SkippedSources.Count == 0,
+                "a build from an older StoryFlow Editor has none");
         }
 
         private static void OwnershipRecordStartsEmpty()
@@ -2261,6 +2294,83 @@ namespace StoryFlow.Tests
                 AssertTrue(File.Exists(SyncOutput + "/scripts/side.asset"), "a torn build removes nothing");
                 AssertTrue(File.Exists(c) && EditorStubs.CountCalls("MoveAsset:") == 0, "and moves nothing");
                 AssertEqual(recordBefore, DescribeRecord(project), "nor changes the record");
+            }
+        }
+
+        private static void BuildMissingASidecarReconcilesNothing()
+        {
+            foreach (string sidecar in new[] { "character-index.json", "data-assets.json" })
+            {
+                using (var sync = new SyncFixture())
+                {
+                    var project = sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA)
+                        .Script("scripts/side.json", IdB).Character(Hero, "characters/hero.sfc").DataAsset(Sword));
+                    string recordBefore = DescribeRecord(project);
+
+                    // side is deleted, and the build lacks a sidecar every export that lists its contents writes
+                    var damaged = new SyncBuild().Script("scripts/main.json", IdA)
+                        .Character(Hero, "characters/hero.sfc").DataAsset(Sword);
+                    damaged.MissingSidecars.Add(sidecar);
+                    project = sync.Sync(damaged, out var report);
+
+                    AssertEqual("The build is incomplete: " + sidecar + " is missing. Sync again once StoryFlow " +
+                        "Editor has finished exporting.", report.NotReconciledReason,
+                        sidecar + ": the reason names the missing file");
+                    AssertTrue(File.Exists(SyncOutput + "/scripts/side.asset") &&
+                        File.Exists(SyncOutput + "/characters/hero.asset") &&
+                        File.Exists(SyncOutput + "/DataAssets/" + Sword + ".asset"),
+                        sidecar + ": nothing is removed, though the build reads as if a kind were deleted");
+                    AssertEqual(recordBefore, DescribeRecord(project), sidecar + ": the record stays as it was");
+                    AssertTrue(project.GetScriptByPath("scripts/main.json") != null,
+                        sidecar + ": the import goes on as today");
+                    AssertEqual(1, sync.Logs.FindAll(line => line == "[StoryFlow] Nothing was moved or removed. " +
+                        report.NotReconciledReason).Count, sidecar + ": the console says why");
+                }
+            }
+        }
+
+        private static void SkippedSourcesReconcileNothing()
+        {
+            using (var sync = new SyncFixture())
+            {
+                var project = sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/main.json", IdA)
+                    .Script("scripts/side.json", IdB));
+                string recordBefore = DescribeRecord(project);
+                string side = SyncOutput + "/scripts/side.asset";
+
+                // side is deleted, but the export could not read a character, which then reads as deleted too
+                var skipped = new SyncBuild().Script("scripts/main.json", IdA);
+                skipped.SkippedSources.Add("characters/hero.sfc");
+                project = sync.Sync(skipped, out var report);
+
+                AssertEqual("StoryFlow Editor could not read characters/hero.sfc when it exported this build. Fix it " +
+                    "in StoryFlow Editor, then sync again.", report.NotReconciledReason, "the reason names the file");
+                AssertTrue(File.Exists(side), "nothing is removed");
+                AssertEqual(recordBefore, DescribeRecord(project), "the record stays as it was");
+                AssertTrue(report.Summarize().Contains("nothing moved or removed"), "the summary says so");
+                AssertTrue(
+                    sync.Logs.Contains("[StoryFlow] Nothing was moved or removed. " + report.NotReconciledReason),
+                    "and the console");
+                AssertTrue(project.GetScriptByPath("scripts/main.json") != null, "the import goes on as today");
+
+                skipped.SkippedSources.Clear();
+                skipped.SkippedSources.AddRange(
+                    new[] { "global-variables.json", "characters/hero.sfc", "ui/menu.sfui" });
+                sync.Sync(skipped, out report);
+                AssertEqual("StoryFlow Editor could not read global-variables.json and 2 more files when it exported " +
+                    "this build. Fix them in StoryFlow Editor, then sync again.", report.NotReconciledReason,
+                    "the first file named, and how many more");
+                skipped.SkippedSources.RemoveAt(2);
+                sync.Sync(skipped, out report);
+                AssertTrue(report.NotReconciledReason != null &&
+                    report.NotReconciledReason.Contains("global-variables.json and 1 more file when"),
+                    "one more: " + report.NotReconciledReason);
+                AssertTrue(File.Exists(side), "still nothing is removed");
+
+                skipped.SkippedSources.Clear();
+                project = sync.Sync(skipped, out report);
+                AssertEqual(null, report.NotReconciledReason, "a build that skipped nothing reconciles");
+                AssertTrue(!File.Exists(side) && !Lists(project.OwnedEntries, IdB), "and removes the deleted script");
             }
         }
 
@@ -4362,6 +4472,17 @@ namespace StoryFlow.Tests
             public readonly Dictionary<string, string> CharacterNames = new Dictionary<string, string>();
 
             /// <summary>
+            /// Of character-index.json and data-assets.json, which StoryFlow Editor writes into every build that lists
+            /// its contents, those this one lacks: a damaged build.
+            /// </summary>
+            public readonly HashSet<string> MissingSidecars = new HashSet<string>();
+
+            /// <summary>
+            /// The sources the export could not read and skipped, as project.json's skippedSources lists them.
+            /// </summary>
+            public readonly List<string> SkippedSources = new List<string>();
+
+            /// <summary>
             /// A script whose start leads to a line showing line, or to a Run Script of the path runs.
             /// </summary>
             public SyncBuild Script(string path, string id, string line = null, string runs = null)
@@ -4429,6 +4550,7 @@ namespace StoryFlow.Tests
                     project["projectId"] = ProjectId;
                     project["dataOnly"] = DataOnly;
                     project["contents"] = new JObject { ["scripts"] = scripts, ["media"] = media };
+                    if (SkippedSources.Count > 0) project["skippedSources"] = new JArray(SkippedSources.ToArray());
                 }
                 Write(folder, "project.json", project.ToString());
 
@@ -4518,9 +4640,11 @@ namespace StoryFlow.Tests
                         ["characters"] = characters, ["strings"] = new JObject(), ["assets"] = new JObject()
                     }.ToString());
                 }
+                // A build that lists its contents always has both sidecars, empty or not, as an export writes them
+                bool sidecars = ListsContents;
                 if (CharacterIndexText != null)
                     Write(folder, "character-index.json", CharacterIndexText.Replace('\'', '"'));
-                else if (index.Count > 0)
+                else if ((index.Count > 0 || sidecars) && !MissingSidecars.Contains("character-index.json"))
                 {
                     Write(folder, "character-index.json",
                         new JObject { ["schemaVersion"] = "1", ["characters"] = index }.ToString());
@@ -4534,7 +4658,7 @@ namespace StoryFlow.Tests
                         ["id"] = id, ["name"] = id, ["parent"] = null, ["variables"] = new JArray()
                     };
                 }
-                if (dataAssets.Count > 0)
+                if ((dataAssets.Count > 0 || sidecars) && !MissingSidecars.Contains("data-assets.json"))
                     Write(folder, "data-assets.json", new JObject { ["dataAssets"] = dataAssets }.ToString());
             }
 

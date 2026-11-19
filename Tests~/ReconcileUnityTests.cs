@@ -276,7 +276,8 @@ public class ReconcileUnityTests
     }
 
     /// <summary>
-    /// Writes the build afresh: each script and project.json, with its contents list when listsContents.
+    /// Writes the build afresh: each script and project.json, with its contents list when listsContents, and then
+    /// character-index.json and data-assets.json too, which StoryFlow Editor writes into every such build.
     /// </summary>
     private void WriteBuild(string modified, bool listsContents, params (string Path, string Id)[] scripts)
     {
@@ -295,6 +296,8 @@ public class ReconcileUnityTests
         {
             project += ",\"projectId\":\"" + ProjectId + "\",\"dataOnly\":false,\"contents\":{\"scripts\":[" +
                 string.Join(",", contents) + "],\"media\":[]}";
+            Write("character-index.json", "{\"schemaVersion\":\"1\",\"characters\":{}}");
+            Write("data-assets.json", "{\"dataAssets\":{}}");
         }
         Write("project.json", project + "}");
     }

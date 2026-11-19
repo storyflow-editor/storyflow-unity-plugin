@@ -17,12 +17,13 @@ namespace StoryFlow.Editor
     /// it or missing, and reading it never throws: nothing reconciles from it, so it is read no further than
     /// project.json. A build that lists its contents is read whole or not at all, because a reconcile that saw half a
     /// build would take the other half for deleted. Read throws InvalidDataException naming the file when its contents
-    /// list, character-index.json or data-assets.json is there but can't be read.
+    /// list or skipped sources can't be read, or when character-index.json or data-assets.json, which every export that
+    /// lists its contents writes, is missing or can't be read.
     ///
-    /// What is read is kept as written, and judging it is the planner's: a listed script with no id or a malformed
-    /// one, two scripts with one id and a path outside the build each stop the reconcile there. The two sidecars are
-    /// read by the importer's own rules: absent is an export from before them, and an entry the importer skips is
-    /// skipped here.
+    /// What is read is kept as written, and judging it is the reconcile's: a listed script with no id or a malformed
+    /// one, two scripts with one id and a path outside the build each stop it in the planner, and a source the export
+    /// skipped stops it in StoryFlowReconcile. The two sidecars are read by the importer's own rules: an entry the
+    /// importer skips is skipped here.
     /// </summary>
     public sealed class StoryFlowBuildInfo
     {
@@ -60,6 +61,12 @@ namespace StoryFlow.Editor
         /// <summary>The ids of data-assets.json's dataAssets the importer makes an asset for.</summary>
         public HashSet<string> DataAssetIds = new HashSet<string>(StringComparer.Ordinal);
 
+        /// <summary>
+        /// project.json's skippedSources: each source of the project the export could not read and so left out, its
+        /// project-relative path as StoryFlow Editor names it. Empty when it skipped nothing.
+        /// </summary>
+        public List<string> SkippedSources = new List<string>();
+
         /// <summary>Reads the build in the folder buildDir. See the class summary for what throws.</summary>
         public static StoryFlowBuildInfo Read(string buildDir)
         {
@@ -88,9 +95,32 @@ namespace StoryFlow.Editor
 
             info.HasContents = true;
             ReadContents(contents, info);
+            ReadSkippedSources(project["skippedSources"], info);
             ReadCharacterIndex(Path.Combine(buildDir, "character-index.json"), info);
             ReadDataAssets(Path.Combine(buildDir, "data-assets.json"), info);
             return info;
+        }
+
+        /// <summary>
+        /// project.json's skippedSources, which the export writes only when it skipped a source it could not read: none
+        /// skipped when it is absent or null.
+        /// </summary>
+        private static void ReadSkippedSources(JToken skipped, StoryFlowBuildInfo info)
+        {
+            if (skipped == null || skipped.Type == JTokenType.Null) return;
+            if (!(skipped is JArray sources))
+                throw new InvalidDataException(
+                    "The build's project.json lists its skipped sources in a shape this plugin can't read.");
+            foreach (JToken source in sources)
+            {
+                string path = StringOrNull(source);
+                if (string.IsNullOrEmpty(path))
+                {
+                    throw new InvalidDataException(
+                        "The build's project.json lists a skipped source that is not a path.");
+                }
+                info.SkippedSources.Add(path);
+            }
         }
 
         private static void ReadContents(JToken contents, StoryFlowBuildInfo info)
@@ -120,7 +150,6 @@ namespace StoryFlow.Editor
         /// <summary>character-index.json as the importer reads it into the character id bridge.</summary>
         private static void ReadCharacterIndex(string path, StoryFlowBuildInfo info)
         {
-            if (!File.Exists(path)) return;
             JObject index = LoadSidecar(path, "character-index.json");
 
             // Read as text, as the importer reads it, so a number 1 is version 1 too.
@@ -142,7 +171,6 @@ namespace StoryFlow.Editor
         /// <summary>data-assets.json as the importer reads it: one asset for each entry that is an object.</summary>
         private static void ReadDataAssets(string path, StoryFlowBuildInfo info)
         {
-            if (!File.Exists(path)) return;
             JObject seed = LoadSidecar(path, "data-assets.json");
 
             if (!(seed["dataAssets"] is JObject dataAssets))
@@ -170,8 +198,17 @@ namespace StoryFlow.Editor
             }
         }
 
+        /// <summary>
+        /// A sidecar every export that lists its contents writes before project.json, so one that is missing makes the
+        /// build incomplete: read as empty, it would take every character or Data Asset for deleted.
+        /// </summary>
         private static JObject LoadSidecar(string path, string file)
         {
+            if (!File.Exists(path))
+            {
+                throw new InvalidDataException($"The build is incomplete: {file} is missing. Sync again once " +
+                                               "StoryFlow Editor has finished exporting.");
+            }
             try
             {
                 return Load(path);
