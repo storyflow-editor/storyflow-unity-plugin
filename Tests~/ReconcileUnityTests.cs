@@ -61,17 +61,19 @@ public class ReconcileUnityTests
         WriteBuild(FirstExport, true, ("old/intro.json", IdA), ("scripts/main.json", IdB));
         StoryFlowImporter.ImportProject(_build, Output);
         string from = Output + "/old/intro.asset";
-        var script = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(from);
         string guid = AssetDatabase.AssetPathToGUID(from);
-        Assert.IsNotNull(script, "the first sync imports the script");
 
-        // A ScriptableObject and a scene of the user's hold the script.
+        // A scene of the user's that is open in the editor and a ScriptableObject of theirs hold the script. The script
+        // is loaded once the scene is open: opening a scene unloads every asset only a C# variable holds, while the
+        // open scene keeps the script loaded, as a user's open scene does.
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        var script = AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(from);
+        Assert.IsNotNull(script, "the first sync imports the script");
+        new GameObject("Dialogue").AddComponent<StoryFlowComponent>().Script = script;
+        Assert.IsTrue(EditorSceneManager.SaveScene(scene, User + "/Level.unity"), "the scene is saved");
         var holder = ScriptableObject.CreateInstance<StoryFlowProjectAsset>();
         holder.StartupScript = script;
         AssetDatabase.CreateAsset(holder, User + "/Holder.asset");
-        var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-        new GameObject("Dialogue").AddComponent<StoryFlowComponent>().Script = script;
-        Assert.IsTrue(EditorSceneManager.SaveScene(scene, User + "/Level.unity"), "the scene is saved");
         AssetDatabase.SaveAssets();
 
         // The script moves in StoryFlow Editor.
@@ -83,7 +85,8 @@ public class ReconcileUnityTests
         Assert.IsTrue(File.Exists(to + ".meta") && !File.Exists(from) && !File.Exists(from + ".meta"),
             "the .meta moved with it");
         StringAssert.Contains("guid: " + guid, File.ReadAllText(to + ".meta"), "and still names the GUID");
-        Assert.AreSame(script, AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(to), "the same asset is there");
+        Assert.AreSame(script, AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(to),
+            "the scene open in the editor still holds the same asset, now at its new path");
         Assert.AreSame(script, project.GetScriptByPath("act1/intro.json"), "the project finds it at its new path");
         Assert.AreEqual("act1/intro.json", script.ScriptPath, "the import updated it in place");
         StringAssert.Contains("ScriptPath: act1/intro.json", File.ReadAllText(to), "and saved the path to its file");
@@ -100,7 +103,7 @@ public class ReconcileUnityTests
         Assert.AreEqual(new[] { "Moved " + from + " to " + to + "." }, report.Moved.ToArray(), "the report says so");
         Assert.IsFalse(AssetDatabase.IsValidFolder(Output + "/old") || Directory.Exists(Output + "/old") ||
             File.Exists(Output + "/old.meta"), "the folder the move emptied is gone, its .meta with it");
-        var entry = project.OwnedEntries.Find(item => item.Identity == IdA);
+        var entry = SyncedProject().OwnedEntries.Find(item => item.Identity == IdA);
         Assert.IsTrue(entry != null && entry.Guid == guid && entry.SourcePath == "act1/intro.json",
             "the record follows the script");
     }
@@ -222,7 +225,7 @@ public class ReconcileUnityTests
             "\"connections\":[{\"id\":\"start\",\"source\":\"0\",\"target\":\"line\",\"sourceHandle\":\"source-0-\"," +
             "\"targetHandle\":\"target-line-\"}],\"variables\":{},\"strings\":{\"en\":{\"line\":\"main\"}}," +
             "\"assets\":{},\"flows\":[]}");
-        var project = StoryFlowImporter.ImportProject(_build, Output);
+        StoryFlowImporter.ImportProject(_build, Output);
         string side = Output + "/scripts/side.asset";
 
         // A scene of the user's: Guard holds side. Narrator holds no script, so it plays the startup script.
@@ -238,14 +241,14 @@ public class ReconcileUnityTests
         {
             // side's asset is deleted while the scene is open
             Assert.IsTrue(AssetDatabase.DeleteAsset(side), "side's asset is deleted");
-            UseProject(project);
+            UseProject(SyncedProject());
             LogAssert.Expect(LogType.Error, missing);
             guard.StartDialogue();
             Assert.IsFalse(guard.IsDialogueActive(), "the component says so instead of playing the startup script");
 
             // The scene opened again from disk, where the field names an asset that is not there
             EditorSceneManager.OpenScene(User + "/Level.unity", OpenSceneMode.Single);
-            UseProject(project);
+            UseProject(SyncedProject());
             var roots = SceneManager.GetActiveScene().GetRootGameObjects();
             var reopened = Array.Find(roots, root => root.name == "NPCs").GetComponentInChildren<StoryFlowComponent>();
             var narrator = Array.Find(roots, root => root.name == "Narrator").GetComponent<StoryFlowComponent>();
@@ -274,6 +277,17 @@ public class ReconcileUnityTests
         var manager = project != null ? new GameObject("StoryFlow Manager").AddComponent<StoryFlowManager>() : null;
         typeof(StoryFlowManager).GetProperty("Instance").GetSetMethod(true).Invoke(null, new object[] { manager });
         if (manager != null) manager.SetProject(project);
+    }
+
+    /// <summary>
+    /// The project asset the sync wrote into Output, loaded from the AssetDatabase each time. Opening a scene unloads
+    /// every asset only a C# variable holds, so the project ImportProject returned is no longer loaded once one opens.
+    /// </summary>
+    private static StoryFlowProjectAsset SyncedProject()
+    {
+        var project = AssetDatabase.LoadAssetAtPath<StoryFlowProjectAsset>(Output + "/Project.asset");
+        Assert.IsNotNull(project, "the sync wrote the project asset");
+        return project;
     }
 
     /// <summary>
