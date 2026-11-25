@@ -2764,6 +2764,15 @@ namespace StoryFlow.Editor
         /// hash saying "this asset is up to date with that JSON" while its resolved-asset
         /// pool was still missing the sprite, and every later sync would skip the repair.
         ///
+        /// The script's path is certified too, as the JSON does not carry it. A script moved in
+        /// StoryFlow Editor exports the same JSON, and the sync moves its asset keeping the GUID,
+        /// so without the path the asset would compare up to date and its new ScriptPath would
+        /// never reach its file: an editor restart would bring the old path back. A script whose
+        /// path did not change certifies as at its last sync and still skips. A hash recorded
+        /// before the path joined the payload never matches, so each script is written once on
+        /// the first sync after the upgrade; from 1.3.1 that is the same write the parse-schema
+        /// bump to "10" makes anyway.
+        ///
         /// The parse-schema token is MANDATORY here above all: a script asset is where node
         /// types are serialized, so it is the asset a parser change is most likely to strand
         /// (see <see cref="ParseSchemaVersion"/>).
@@ -2772,6 +2781,7 @@ namespace StoryFlow.Editor
         {
             var sb = new System.Text.StringBuilder();
             sb.Append(condensedJson);
+            sb.Append("\n#scriptPath=").Append(asset.ScriptPath);
             AppendResolvedAssets(sb, asset.ResolvedAssetEntries);
             sb.Append(ParseSchemaToken());
             return ComputeTextHash(sb.ToString());

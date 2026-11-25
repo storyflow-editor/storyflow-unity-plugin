@@ -86,6 +86,7 @@ public class ReconcileUnityTests
         Assert.AreSame(script, AssetDatabase.LoadAssetAtPath<StoryFlowScriptAsset>(to), "the same asset is there");
         Assert.AreSame(script, project.GetScriptByPath("act1/intro.json"), "the project finds it at its new path");
         Assert.AreEqual("act1/intro.json", script.ScriptPath, "the import updated it in place");
+        StringAssert.Contains("ScriptPath: act1/intro.json", File.ReadAllText(to), "and saved the path to its file");
         CollectionAssert.Contains(AssetDatabase.GetDependencies(User + "/Holder.asset", false), to,
             "the ScriptableObject still holds it");
         CollectionAssert.Contains(AssetDatabase.GetDependencies(User + "/Level.unity", false), to,

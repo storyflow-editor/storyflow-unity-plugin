@@ -64,6 +64,7 @@ namespace StoryFlow.Tests
             Run(nameof(PlanIsPureAndDeterministic), PlanIsPureAndDeterministic);
 
             Run(nameof(SyncMovesTheScriptAndKeepsItsGuid), SyncMovesTheScriptAndKeepsItsGuid);
+            Run(nameof(MovedScriptWritesItsNewPath), MovedScriptWritesItsNewPath);
             Run(nameof(DeleteUnusedGoesToTrashWithoutVcs), DeleteUnusedGoesToTrashWithoutVcs);
             Run(nameof(DeleteWithProviderGoesThroughProvider), DeleteWithProviderGoesThroughProvider);
             Run(nameof(UsedAssetIsKeptAndListed), UsedAssetIsKeptAndListed);
@@ -1965,6 +1966,49 @@ namespace StoryFlow.Tests
                     "and the report says so: " + string.Join("|", report.Aliased));
                 AssertTrue(sync.Logs.Contains("[StoryFlow] Moved " + from + " to " + to + "."),
                     "the console gets the line");
+            }
+        }
+
+        // A moved script keeps its JSON, so its new path is all that tells its asset from what the last sync wrote. The
+        // runtime names the script by that path, so the sync writes it into the asset's file: held in memory only, it
+        // would be the old path again after an editor restart.
+        private static void MovedScriptWritesItsNewPath()
+        {
+            using (var sync = new SyncFixture())
+            {
+                sync.Sync(new SyncBuild { Modified = LastExport }.Script("scripts/intro.json", IdA)
+                    .Script("scripts/main.json", IdB));
+                var written = new List<string>();
+                EditorStubs.OnAssetWritten = (path, asset) =>
+                {
+                    if (asset is StoryFlowScriptAsset script) written.Add(path + " holds " + script.ScriptPath);
+                };
+                var build = new SyncBuild().Script("act1/intro.json", IdA).Script("scripts/main.json", IdB);
+
+                sync.Sync(build);
+
+                AssertEqual(SyncOutput + "/act1/intro.asset holds act1/intro.json", string.Join("|", written),
+                    "the moved script's asset is written once, with its new path, and the script that stayed is not");
+
+                written.Clear();
+                EditorStubs.Calls.Clear();
+                sync.Sync(build);
+                AssertEqual("", string.Join("|", written), "the same build again writes no script");
+                AssertEqual(0, EditorStubs.CountCalls("SaveAssetIfDirty:"), "nor any other asset");
+
+                // A move whose write version control refuses: the path stays in memory only, so the next sync writes it
+                string act2 = SyncOutput + "/act2/intro.asset";
+                EditorStubs.VersionControlActive = true;
+                EditorStubs.CheckoutDenied.Add(act2);
+                build = new SyncBuild().Script("act2/intro.json", IdA).Script("scripts/main.json", IdB);
+                sync.Sync(build, out var report);
+                AssertEqual("", string.Join("|", written), "the refused write writes nothing");
+                AssertTrue(report.Failures.Count == 1 && report.Failures[0].Path == act2,
+                    "and the report names it: " + string.Join("|", report.Failures));
+                EditorStubs.CheckoutDenied.Clear();
+                sync.Sync(build);
+                AssertEqual(act2 + " holds act2/intro.json", string.Join("|", written),
+                    "the next sync writes the path the refused write left in memory");
             }
         }
 
