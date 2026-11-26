@@ -3368,7 +3368,7 @@ namespace StoryFlow
             return "Cannot start dialogue: no StoryFlow Editor project found in this build. " +
                    "Assign Default Project in Edit > Project Settings > StoryFlow and rebuild " +
                    "(plugin 1.2.2+ sets it automatically on import), reference the project asset " +
-                   "from a scene, or call StoryFlowManager.SetProject() before starting dialogue.";
+                   "from a scene or call StoryFlowManager.SetProject() before starting dialogue.";
 #endif
         }
 

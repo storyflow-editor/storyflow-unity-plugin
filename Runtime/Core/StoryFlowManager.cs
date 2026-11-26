@@ -173,7 +173,7 @@ namespace StoryFlow
             Debug.LogWarning("[StoryFlow] No StoryFlow Editor project found in this build. " +
                              "Assign Default Project in Edit > Project Settings > StoryFlow and rebuild " +
                              "(plugin 1.2.2+ sets it automatically on import), reference the project " +
-                             "asset from a scene, or call StoryFlowManager.SetProject(). " +
+                             "asset from a scene or call StoryFlowManager.SetProject(). " +
                              "Discovery retries when a dialogue starts.");
 #endif
         }
