@@ -965,10 +965,12 @@ namespace StoryFlow
         /// Applies story state previously produced by <see cref="ExportState"/>.
         ///
         /// Never throws and never partially applies: the blob is parsed in full before
-        /// anything is committed. The merge is lenient. Values overwrite matching entries,
-        /// unknown ids are ignored, and entries absent from the blob keep their current
-        /// value, so a blob saved before a story update still loads after it. The project
-        /// asset stays authoritative for schema; only values come from the blob.
+        /// anything is committed. The load is lenient. Global variables and characters start
+        /// from the project, as a new game has them, and the blob's values overwrite matching
+        /// entries their declarations still take. Unknown ids are ignored and entries absent
+        /// from the blob keep their project value, so a blob saved before a story update still
+        /// loads after it. The project asset stays authoritative for schema; only values come
+        /// from the blob.
         ///
         /// Refuses while a dialogue is active. Returns false on empty, null or malformed input.
         /// </summary>
@@ -1000,32 +1002,70 @@ namespace StoryFlow
         }
 
         /// <summary>
-        /// Commits a parsed snapshot onto live state. Only values are taken; Type, KeyType,
-        /// ValueType and enum value lists stay as the project asset declared them. Character
-        /// name and image are values too, since SetCharacterVar mutates both mid-story.
+        /// Commits a parsed snapshot onto live state, the way the HTML runtime and the Unreal and
+        /// Godot plugins load: global variables and characters start from the project, as a new
+        /// game has them, and take the snapshot's values where their declarations still take them.
+        /// A variable or character the snapshot does not carry, one added since among them, keeps
+        /// its project value rather than this session's. A saved value whose variable changed type,
+        /// array shape or map key or value type since, or holds an enum option the declaration has
+        /// lost, is skipped and the project's value stands. Type, KeyType, ValueType and enum value
+        /// lists always stay as the project asset declared them. Character name and image are
+        /// values too, since SetCharacterVar mutates both mid-story, but an authored name keeps the
+        /// project's name.
         /// </summary>
         private void ApplySnapshot(StoryFlowStateSnapshot snapshot)
         {
+            if (Project != null)
+            {
+                DeepCopyGlobalVariables();
+                DeepCopyRuntimeCharacters();
+            }
+
             foreach (var kvp in snapshot.GlobalValues)
             {
-                if (GlobalVariables.TryGetValue(kvp.Key, out var existing))
+                if (!GlobalVariables.TryGetValue(kvp.Key, out var declaration))
                 {
-                    existing.Value = kvp.Value;
+                    // Quiet, like the dropped Data Asset value below: the expected residue of a
+                    // deleted variable.
+                    Debug.Log($"[StoryFlow] Save load dropped global variable \"{kvp.Key}\" - " +
+                              "the project no longer declares it.");
+                    continue;
                 }
+                if (!SavedValueFits(kvp.Value, declaration))
+                {
+                    Debug.Log($"[StoryFlow] Save load kept the project's value of global variable " +
+                              $"\"{declaration.Name}\" - the saved value no longer fits it.");
+                    continue;
+                }
+                declaration.Value = kvp.Value;
+            }
+
+            var savedCharacters = new HashSet<string>(snapshot.CharacterNames.Keys);
+            savedCharacters.UnionWith(snapshot.CharacterImages.Keys);
+            savedCharacters.UnionWith(snapshot.CharacterValues.Keys);
+            foreach (var path in savedCharacters)
+            {
+                if (RuntimeCharacters.ContainsKey(path)) { continue; }
+                // A warning, like the dropped Data Asset below: a save that outlived a whole
+                // character is a change to the project worth saying once.
+                Debug.LogWarning($"[StoryFlow] Save load dropped character \"{path}\" - " +
+                                 "no such character in this project.");
             }
 
             foreach (var nameEntry in snapshot.CharacterNames)
             {
+                // A name the story wrote comes back. An authored one, which the snapshot carries
+                // with its key, keeps the project's name: no runtime write produces one, so the
+                // saved copy can only be the project's own key, or an older export's key that no
+                // longer resolves. Old saves carried only the resolved name and cannot tell the
+                // two apart, so theirs counts as written and is preserved as literal data.
+                if (snapshot.CharacterNameKeys.ContainsKey(nameEntry.Key)) { continue; }
                 if (RuntimeCharacters.TryGetValue(nameEntry.Key, out var characterData))
                 {
                     characterData.Name = nameEntry.Value;
-                    // Old saves carried only the resolved name. It is ambiguous whether
-                    // that was authored or player-written, so preserve it as literal data.
-                    characterData.NameKey = snapshot.CharacterNameKeys.TryGetValue(nameEntry.Key, out var nameKey)
-                        ? nameKey : null;
+                    characterData.NameKey = null;
                 }
             }
-            RefreshRuntimeCharacterNames();
 
             foreach (var imageEntry in snapshot.CharacterImages)
             {
@@ -1044,13 +1084,25 @@ namespace StoryFlow
                 foreach (var varEntry in charEntry.Value)
                 {
                     // The unified format keys character variables by name.
+                    StoryFlowVariable declaration = null;
                     foreach (var charVar in characterData.VariablesList)
                     {
-                        if (charVar.Name != varEntry.Key) { continue; }
-                        charVar.Value = varEntry.Value;
-                        characterData.Variables[charVar.Name] = charVar.Value;
-                        break;
+                        if (charVar.Name == varEntry.Key) { declaration = charVar; break; }
                     }
+                    if (declaration == null)
+                    {
+                        Debug.Log($"[StoryFlow] Save load dropped variable \"{varEntry.Key}\" of character " +
+                                  $"\"{charEntry.Key}\" - the character no longer declares it.");
+                        continue;
+                    }
+                    if (!SavedValueFits(varEntry.Value, declaration))
+                    {
+                        Debug.Log($"[StoryFlow] Save load kept the project's value of variable \"{varEntry.Key}\" " +
+                                  $"of character \"{charEntry.Key}\" - the saved value no longer fits it.");
+                        continue;
+                    }
+                    declaration.Value = varEntry.Value;
+                    characterData.Variables[declaration.Name] = declaration.Value;
                 }
             }
 
@@ -1062,6 +1114,45 @@ namespace StoryFlow
 
             ApplyDataAssetValues(snapshot.DataAssetValues);
         }
+
+        /// <summary>
+        /// Whether a saved value can stand in for its declaration's: the same type, array shape and
+        /// map key and value types (what the HTML runtime's mergeSavedVariables compares), and every
+        /// enum value one of the declaration's options, as the overlay requires of its saved values.
+        /// A declaration listing no options takes any value. A snapshot keeps no record around its
+        /// values, so a map's key and value types are read off its entries, and an empty map fits.
+        /// </summary>
+        private static bool SavedValueFits(StoryFlowVariant saved, StoryFlowVariable declaration)
+        {
+            if (saved == null || declaration == null) { return false; }
+            if (declaration.Type == StoryFlowVariableType.Map)
+            {
+                if (saved.Type != StoryFlowVariableType.Map) { return false; }
+                if (saved.MapValue == null) { return true; }
+                foreach (var entry in saved.MapValue)
+                {
+                    if (entry?.Key == null || entry.Value == null) { return false; }
+                    if (entry.Key.Type != declaration.KeyType || entry.Value.Type != declaration.ValueType) { return false; }
+                    if (declaration.KeyType == StoryFlowVariableType.Enum && !IsEnumOption(entry.Key.GetEnum(), declaration.KeyEnumValues)) { return false; }
+                    if (declaration.ValueType == StoryFlowVariableType.Enum && !IsEnumOption(entry.Value.GetEnum(), declaration.ValueEnumValues)) { return false; }
+                }
+                return true;
+            }
+            if (saved.Type != declaration.Type || (saved.ArrayValue != null) != declaration.IsArray) { return false; }
+            if (declaration.Type != StoryFlowVariableType.Enum) { return true; }
+            if (declaration.IsArray)
+            {
+                foreach (var element in saved.ArrayValue)
+                {
+                    if (element == null || !IsEnumOption(element.GetEnum(), declaration.EnumValues)) { return false; }
+                }
+                return true;
+            }
+            return IsEnumOption(saved.GetEnum(), declaration.EnumValues);
+        }
+
+        private static bool IsEnumOption(string value, List<string> options) =>
+            options == null || options.Count == 0 || options.Contains(value);
 
         /// <summary>
         /// REPLACES the .sfd session overlay with the saved table (contract §7). Clears FIRST
