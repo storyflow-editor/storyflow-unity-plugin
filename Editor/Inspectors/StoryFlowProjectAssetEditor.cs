@@ -202,7 +202,7 @@ namespace StoryFlow.Editor
                 if (GUILayout.Button("Browse...", GUILayout.Width(80)))
                 {
                     string selected = EditorUtility.OpenFolderPanel(
-                        "Select StoryFlow Build Directory", reimportBuildDirectory, "");
+                        "Select StoryFlow Editor Build Directory", reimportBuildDirectory, "");
                     if (!string.IsNullOrEmpty(selected))
                     {
                         reimportBuildDirectory = selected;

@@ -21,7 +21,7 @@ namespace StoryFlow
         public static StoryFlowManager Instance { get; private set; }
 
         [Header("Project")]
-        [Tooltip("The StoryFlow project asset. Auto-discovered if not assigned.")]
+        [Tooltip("The StoryFlow Editor project asset. Auto-discovered if not assigned.")]
         public StoryFlowProjectAsset Project;
 
         // Shared mutable state (runtime copies)
@@ -166,11 +166,11 @@ namespace StoryFlow
         private static void LogDiscoveryFailure()
         {
 #if UNITY_EDITOR
-            Debug.LogWarning("[StoryFlow] No StoryFlow project asset found at startup. " +
+            Debug.LogWarning("[StoryFlow] No StoryFlow Editor project asset found at startup. " +
                              "Import a project via Tools > StoryFlow > Import Project. " +
                              "Discovery retries when a dialogue starts.");
 #else
-            Debug.LogWarning("[StoryFlow] No StoryFlow project found in this build. " +
+            Debug.LogWarning("[StoryFlow] No StoryFlow Editor project found in this build. " +
                              "Assign Default Project in Edit > Project Settings > StoryFlow and rebuild " +
                              "(plugin 1.2.2+ sets it automatically on import), reference the project " +
                              "asset from a scene, or call StoryFlowManager.SetProject(). " +

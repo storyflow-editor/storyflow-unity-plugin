@@ -203,8 +203,8 @@ namespace StoryFlow.Editor
             {
                 // Prompt user
                 int choice = EditorUtility.DisplayDialogComplex(
-                    "StoryFlow JSON Detected",
-                    $"A StoryFlow JSON file was detected:\n{assetPath}\n\n" +
+                    "StoryFlow Editor JSON Detected",
+                    $"A StoryFlow Editor JSON file was detected:\n{assetPath}\n\n" +
                     "Would you like to open the import window to re-import the project?",
                     "Open Import Window",
                     "Ignore",
@@ -219,7 +219,7 @@ namespace StoryFlow.Editor
                         break;
                     case 2: // Don't ask again
                         // We cannot permanently suppress without a pref, so just skip
-                        Debug.Log("[StoryFlow] Suppressed StoryFlow JSON detection for this editor session. " +
+                        Debug.Log("[StoryFlow] Suppressed StoryFlow Editor JSON detection for this Unity Editor session. " +
                                   "Enable auto-reimport in Project Settings > StoryFlow if you want automatic imports.");
                         break;
                 }

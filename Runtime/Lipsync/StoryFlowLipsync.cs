@@ -46,7 +46,7 @@ namespace StoryFlow.Lipsync
         [Tooltip("The dialogue component to listen to. Empty: found in the scene on enable.")]
         public StoryFlowComponent Source;
 
-        [Tooltip("This face's StoryFlow character id. Empty: move on EVERY line, which is right for a one-character scene.")]
+        [Tooltip("This face's StoryFlow Editor character id. Empty: move on EVERY line, which is right for a one-character scene.")]
         public string CharacterId;
 
         [Header("The face")]

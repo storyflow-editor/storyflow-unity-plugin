@@ -3362,10 +3362,10 @@ namespace StoryFlow
         private static string NoProjectFoundMessage()
         {
 #if UNITY_EDITOR
-            return "Cannot start dialogue: no StoryFlow project found. " +
+            return "Cannot start dialogue: no StoryFlow Editor project found. " +
                    "Import a project via Tools > StoryFlow > Import Project.";
 #else
-            return "Cannot start dialogue: no StoryFlow project found in this build. " +
+            return "Cannot start dialogue: no StoryFlow Editor project found in this build. " +
                    "Assign Default Project in Edit > Project Settings > StoryFlow and rebuild " +
                    "(plugin 1.2.2+ sets it automatically on import), reference the project asset " +
                    "from a scene, or call StoryFlowManager.SetProject() before starting dialogue.";

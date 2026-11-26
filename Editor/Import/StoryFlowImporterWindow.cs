@@ -59,7 +59,7 @@ namespace StoryFlow.Editor
                 if (GUILayout.Button("Browse...", GUILayout.Width(80)))
                 {
                     string selected = EditorUtility.OpenFolderPanel(
-                        "Select StoryFlow Build Directory", buildDirectory, "");
+                        "Select StoryFlow Editor Build Directory", buildDirectory, "");
                     if (!string.IsNullOrEmpty(selected))
                     {
                         buildDirectory = selected;

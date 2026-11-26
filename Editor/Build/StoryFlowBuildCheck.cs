@@ -42,11 +42,11 @@ namespace StoryFlow.Editor
             }
 
             Debug.LogWarning(
-                "[StoryFlow] Build check: this project contains StoryFlow project assets, but none is " +
+                "[StoryFlow] Build check: this project contains project assets imported from StoryFlow Editor, but none is " +
                 "anchored for player builds. Unless a scene in the build references the project asset, " +
-                "dialogue will fail at runtime with \"no StoryFlow project found\". Fix: open " +
+                "dialogue will fail at runtime with \"no StoryFlow Editor project found\". Fix: open " +
                 "Edit > Project Settings > StoryFlow and assign Default Project (or re-import your " +
-                "StoryFlow project, which assigns it automatically).");
+                "StoryFlow Editor project, which assigns it automatically).");
         }
     }
 
