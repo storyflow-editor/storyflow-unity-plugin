@@ -27,6 +27,7 @@ namespace StoryFlow.Tests
             RunSettingsAssetTests();
             RunLiveSyncMessageTests();
             RunDialogueInputPinTests();
+            RunSaveLoadParityTests();
             return failures == 0 ? 0 : 1;
         }
 

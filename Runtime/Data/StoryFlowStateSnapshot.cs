@@ -24,16 +24,19 @@ namespace StoryFlow.Data
 
         /// <summary>
         /// Character display names, keyed by normalized character path. A character missing
-        /// from this map keeps its current name: absence is how the blob says "unchanged".
+        /// from this map keeps the project's name: absence is how the blob says "unchanged".
         /// </summary>
         public Dictionary<string, string> CharacterNames = new();
 
-        /// <summary>Authored name keys. Absent for literal names and legacy saves.</summary>
+        /// <summary>
+        /// Authored name keys. Absent for literal names and legacy saves. A name carried with its
+        /// key was authored, so the load keeps the project's name for it.
+        /// </summary>
         public Dictionary<string, string> CharacterNameKeys = new();
 
         /// <summary>
         /// Character portrait asset keys, keyed by normalized character path. Absence keeps
-        /// the current key, same as <see cref="CharacterNames"/>.
+        /// the project's key, same as <see cref="CharacterNames"/>.
         /// </summary>
         public Dictionary<string, string> CharacterImages = new();
 
