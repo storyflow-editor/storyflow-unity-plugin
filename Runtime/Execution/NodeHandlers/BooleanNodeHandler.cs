@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using StoryFlow.Data;
 using UnityEngine;
 
@@ -66,10 +67,24 @@ namespace StoryFlow.Execution.NodeHandlers
                 var dialogueNode = context.CurrentScript.GetNode(context.LastDialogueNodeId);
                 if (dialogueNode != null)
                 {
+                    // StoryFlow Editor's runtime walks back only from these Set nodes, to the line their exec input
+                    // comes from, and its dialogue log enters that line again while it follows none
+                    context.ReturningToLineBySet = ReturnsToLine.Contains(node.Type) &&
+                        context.CurrentScript.FindInputEdge(node.Id, "0")?.Source == context.LastDialogueNodeId;
                     context.NextNode = dialogueNode;
                     return;
                 }
             }
         }
+
+        // The Set nodes whose handler in StoryFlow Editor's runtime looks up its exec input and processes the line it
+        // comes from. Its array and map entry nodes, Set Background Image and Play Audio end the walk instead.
+        private static readonly HashSet<StoryFlowNodeType> ReturnsToLine = new HashSet<StoryFlowNodeType>
+        {
+            StoryFlowNodeType.SetBool, StoryFlowNodeType.SetInt, StoryFlowNodeType.SetFloat, StoryFlowNodeType.SetString,
+            StoryFlowNodeType.SetEnum, StoryFlowNodeType.SetImage, StoryFlowNodeType.SetCharacter, StoryFlowNodeType.SetAudio,
+            StoryFlowNodeType.SetMap, StoryFlowNodeType.SetCharacterVar, StoryFlowNodeType.SetDataAssetRef,
+            StoryFlowNodeType.SetDataAssetVariable,
+        };
     }
 }

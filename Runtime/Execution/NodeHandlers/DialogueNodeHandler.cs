@@ -16,10 +16,18 @@ namespace StoryFlow.Execution.NodeHandlers
         public static void Handle(StoryFlowComponent component, StoryFlowNode node)
         {
             var context = component.GetContext();
+            var onScreen = context.CurrentDialogueState?.NodeId;
 
             // Check if this is a fresh entry or returning from a Set* node
             bool isFreshEntry = context.EnteringDialogueViaEdge;
             context.EnteringDialogueViaEdge = false;
+
+            // The dialogue log enters a line reached by a wire or other than the one on screen, and the line a Set
+            // node with no output walks back to from it while the log follows no line, as StoryFlow Editor does.
+            // Every other walk back shows the line again without entering it.
+            if (isFreshEntry || onScreen != node.Id || (context.ReturningToLineBySet && !component.DialogueLogFollowsLine))
+                component.EnterDialogueLine();
+            context.ReturningToLineBySet = false;
 
             // A line ends the walk that led to it, shown fresh or again. Run Flow is a jump, so the flow
             // frames pushed on the way are never returned to, and a story that loops back through Run Flow
@@ -339,6 +347,8 @@ namespace StoryFlow.Execution.NodeHandlers
             // later (a new edge entry) fires again, and untagged nodes fire nothing.
             var tagsSnapshot = isFreshEntry ? state.Tags.ToArray() : System.Array.Empty<string>();
 
+            // The dialogue log takes the line as shown first, so OnDialogueUpdated's listeners read it there
+            component.PresentDialogueLine(state);
             component.BroadcastDialogueUpdate();
 
             foreach (var tag in tagsSnapshot)

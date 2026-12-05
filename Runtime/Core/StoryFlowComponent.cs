@@ -335,51 +335,58 @@ namespace StoryFlow
             _isDialogueActive = true;
             _context.IsExecuting = true;
 
-            // Notify manager
-            dialogueSessionManager = manager;
-            manager.NotifyDialogueStarted();
-            if (!IsCurrentDialogueSession(generation)) return;
-            BeginRollback(manager);
-            if (!IsCurrentDialogueSession(generation)) return;
-
-            // Auto-create fallback UI if none assigned (unless explicitly disabled via UIStyle = None)
-            if (DialogueUI == null && UIStyle != BuiltInUIStyle.None)
+            // The last dialogue's log stays readable until this one starts. The start publishes the change at its
+            // end, whichever way it ends.
+            Log.Clear();
+            try
             {
-                CreateFallbackUI();
+                // Notify manager
+                dialogueSessionManager = manager;
+                manager.NotifyDialogueStarted();
+                if (!IsCurrentDialogueSession(generation)) return;
+                BeginRollback(manager);
+                if (!IsCurrentDialogueSession(generation)) return;
+
+                // Auto-create fallback UI if none assigned (unless explicitly disabled via UIStyle = None)
+                if (DialogueUI == null && UIStyle != BuiltInUIStyle.None)
+                {
+                    CreateFallbackUI();
+                }
+                if (!IsCurrentDialogueSession(generation)) return;
+
+                // Auto-initialize UI binding if not already bound
+                if (DialogueUI != null && !DialogueUI.IsBoundTo(this))
+                    DialogueUI.InitializeWithComponent(this);
+                if (!IsCurrentDialogueSession(generation)) return;
+
+                // Fire events (after UI is created and bound so it receives them)
+                OnDialogueStarted?.Invoke();
+                if (!IsCurrentDialogueSession(generation)) return;
+                OnDialogueStartedEvent?.Invoke();
+                if (!IsCurrentDialogueSession(generation)) return;
+
+                NotifyScriptStarted(script.ScriptPath);
+                if (!IsCurrentDialogueSession(generation)) return;
+
+                // Begin execution from the start node
+                var startNode = script.GetNode(script.StartNodeId ?? "0");
+                if (startNode == null)
+                {
+                    BroadcastError($"Cannot start dialogue: start node \"{script.StartNodeId ?? "0"}\" not found in script \"{script.ScriptPath}\".");
+                    StopDialogue();
+                    return;
+                }
+
+                var errorsBefore = reportedErrors;
+                ProcessNode(startNode);
+
+                // The first walk stopped on an error before showing a line, so nothing can be shown. The dialogue ends
+                // rather than staying active, where it would refuse every save load until the game stopped it.
+                if (reportedErrors != errorsBefore && IsCurrentDialogueSession(generation) && !_context.IsWaitingForInput &&
+                    _context.NextNode == null && string.IsNullOrEmpty(_context.CurrentDialogueState?.NodeId))
+                    StopDialogue();
             }
-            if (!IsCurrentDialogueSession(generation)) return;
-
-            // Auto-initialize UI binding if not already bound
-            if (DialogueUI != null && !DialogueUI.IsBoundTo(this))
-                DialogueUI.InitializeWithComponent(this);
-            if (!IsCurrentDialogueSession(generation)) return;
-
-            // Fire events (after UI is created and bound so it receives them)
-            OnDialogueStarted?.Invoke();
-            if (!IsCurrentDialogueSession(generation)) return;
-            OnDialogueStartedEvent?.Invoke();
-            if (!IsCurrentDialogueSession(generation)) return;
-
-            NotifyScriptStarted(script.ScriptPath);
-            if (!IsCurrentDialogueSession(generation)) return;
-
-            // Begin execution from the start node
-            var startNode = script.GetNode(script.StartNodeId ?? "0");
-            if (startNode == null)
-            {
-                BroadcastError($"Cannot start dialogue: start node \"{script.StartNodeId ?? "0"}\" not found in script \"{script.ScriptPath}\".");
-                StopDialogue();
-                return;
-            }
-
-            var errorsBefore = reportedErrors;
-            ProcessNode(startNode);
-
-            // The first walk stopped on an error before showing a line, so nothing can be shown. The dialogue ends
-            // rather than staying active, where it would refuse every save load until the game stopped it.
-            if (reportedErrors != errorsBefore && IsCurrentDialogueSession(generation) && !_context.IsWaitingForInput &&
-                _context.NextNode == null && string.IsNullOrEmpty(_context.CurrentDialogueState?.NodeId))
-                StopDialogue();
+            finally { PublishDialogueLog(); }
         }
         private bool IsCurrentDialogueSession(ulong generation) => _isDialogueActive && dialogueLifecycleGeneration == generation;
 
@@ -465,6 +472,11 @@ namespace StoryFlow
                 return;
             }
 
+            // The dialogue log takes the option's label as shown, then the wire takes the story off the line, whose
+            // entry keeps what it showed
+            Log.Reply(_context.CurrentDialogueState.Options?.Find(option => option.Id == optionId)?.Text);
+            Log.Leave();
+
             if (targetNode.Type == Data.StoryFlowNodeType.Dialogue)
                 _context.EnteringDialogueViaEdge = true;
 
@@ -533,6 +545,9 @@ namespace StoryFlow
                 return;
             }
 
+            // The wire takes the story off the line: its dialogue log entry keeps what it showed
+            Log.Leave();
+
             if (targetNode.Type == Data.StoryFlowNodeType.Dialogue)
                 _context.EnteringDialogueViaEdge = true;
 
@@ -557,6 +572,8 @@ namespace StoryFlow
                 StopDialogueAudio();
 
             _isDialogueActive = false;
+            // The dialogue log stays readable after the end, until the next start clears it
+            Log.Leave();
 
             if (_context != null)
             {
@@ -3104,7 +3121,15 @@ namespace StoryFlow
         {
             var controller = rollback;
             controller?.EnterExecution();
-            try { ProcessNodeCore(node); } finally { controller?.ExitExecution(); }
+            dialogueWalks++;
+            try { ProcessNodeCore(node); }
+            finally
+            {
+                dialogueWalks--;
+                controller?.ExitExecution();
+                // Once the outermost walk is over, so OnDialogueLogChanged's observers never run mid-walk
+                PublishDialogueLog();
+            }
         }
 
         // Upper bound on the nodes one walk may process when its loops keep making progress.
@@ -3590,6 +3615,7 @@ namespace StoryFlow
             OnBackgroundImageChanged = null;
             OnScriptStarted = null;
             OnScriptEnded = null;
+            OnDialogueLogChanged = null;
         }
 
         // =====================================================================
