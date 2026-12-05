@@ -9,7 +9,8 @@ namespace StoryFlow.Tests
     /// <summary>
     /// The fonts and images the dialogue templates share, as StoryFlow Editor's template builder
     /// (npm run unity:templates) leaves them in Runtime/UI/Templates: each Rubik font asset dynamic on its TTF at the
-    /// settings it was made with, Regular's bold and italic, the shadow material and each image's sprite settings.
+    /// settings it was made with, Regular's bold, both fonts' italic, the shadow material and each image's sprite
+    /// settings.
     /// </summary>
     public class TemplateAssetsTests
     {
@@ -28,11 +29,18 @@ namespace StoryFlow.Tests
         }
 
         [Test]
-        public void RegularTakesBoldFromTheBoldAssetAndSlantsItalicByAQuarter()
+        public void RegularTakesBoldFromTheBoldAsset()
         {
             var regular = Load<TMP_FontAsset>(Fonts + "/Rubik-Regular SDF.asset");
             Assert.That(regular.fontWeightTable[7].regularTypeface, Is.EqualTo(Load<TMP_FontAsset>(Fonts + "/Rubik-Bold SDF.asset")));
-            Assert.That(regular.italicStyle, Is.EqualTo(25));
+        }
+
+        // <i> slants by the italicStyle of the font asset it draws from, which is Bold's after a <b>.
+        [TestCase("Rubik-Regular")]
+        [TestCase("Rubik-Bold")]
+        public void EachFontAssetSlantsItalicByAQuarter(string font)
+        {
+            Assert.That(Load<TMP_FontAsset>(Fonts + "/" + font + " SDF.asset").italicStyle, Is.EqualTo(25));
         }
 
         [Test]
