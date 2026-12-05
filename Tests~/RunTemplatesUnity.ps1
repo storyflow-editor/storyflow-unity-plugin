@@ -14,6 +14,13 @@ $setup = "$Workspace\Assets\Editor"
 $fixtures = "$Workspace\TemplateFixtures"
 $timeoutMinutes = 30
 
+# This editor's version and revision, for ProjectVersion.txt below. Unity.exe's product version is <version>_<revision>.
+$productVersion = (Get-Item -LiteralPath $UnityPath).VersionInfo.ProductVersion
+if ($productVersion -notmatch '^(\d+\.\d+\.\d+[a-z]\d+)_([0-9a-f]+)$') {
+    throw "Can't tell which Unity version $UnityPath is: its product version is '$productVersion', not <version>_<revision>."
+}
+$projectVersion = "m_EditorVersion: $($Matches[1])`nm_EditorVersionWithRevision: $($Matches[1]) ($($Matches[2]))`n"
+
 # The package as a user gets it: no .git and none of the ~ folders Unity skips.
 function Copy-Package([string]$From, [string]$To) {
     New-Item -ItemType Directory -Force -Path $To | Out-Null
@@ -68,6 +75,11 @@ $dependencies = [ordered]@{
 if ($InputSystem) { $dependencies['com.unity.inputsystem'] = '1.7.0' }
 Get-ChildItem -LiteralPath $builtIn -Directory | Where-Object { $_.Name -like 'com.unity.modules.*' } | ForEach-Object { $dependencies[$_.Name] = '1.0.0' }
 @{ dependencies = $dependencies } | ConvertTo-Json -Depth 10 | Set-Content "$Workspace\Packages\manifest.json"
+# Without ProjectVersion.txt Unity opens the workspace as a new project and adds its new-project packages (Ads,
+# Analytics, Purchasing and more) to the manifest. Written for this editor, as Unity writes it, the first open is an
+# existing project's.
+$projectVersionFile = "$Workspace\ProjectSettings\ProjectVersion.txt"
+if (!(Test-Path -LiteralPath $projectVersionFile)) { [IO.File]::WriteAllText($projectVersionFile, $projectVersion) }
 
 foreach ($file in Get-ChildItem -LiteralPath "$PSScriptRoot\Templates" -File | Where-Object { $_.Extension -eq '.cs' }) {
     $destination = if ($file.Name -eq 'StoryFlowTemplateTestSetup.cs') { $setup } else { $tests }
