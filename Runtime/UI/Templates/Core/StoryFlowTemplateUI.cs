@@ -46,6 +46,9 @@ namespace StoryFlow.UI.Templates
     /// for which keys count). The mouse wheel moves the highlight unless <see cref="PointerOverScrollable"/>. A key or a
     /// wheel turn with Ctrl, Alt or a Command or Windows key held is the game's. The keys are not consumed: a game's own
     /// bindings for them still fire.</para>
+    /// <para><b>A line that reveals itself.</b> While <see cref="Revealing"/>, such as while a typewriter types the line,
+    /// the line's options wait hidden, taking no input, until the template calls <see cref="RevealOptions"/>; a Stage
+    /// click, Space or any other go on completes the reveal (<see cref="CompleteReveal"/>) rather than going on.</para>
     /// <para><b>While the template or its options fade in</b> the keys, the wheel and clicks leave the options alone and
     /// an option taking the selection leaves the highlight where it was; hover still moves it. Escape, Leave and Back
     /// still act, and a line without options still goes on.</para>
@@ -117,6 +120,8 @@ namespace StoryFlow.UI.Templates
         private bool selectionPending;
         private bool logDirty;
         private bool rowsReported;
+        // The options of the line on screen wait for its reveal.
+        private bool optionsHeld;
         // The option the pointer entered or first moved over since the line showed.
         private Selectable pointerRow;
         private StoryFlowComponent logComponent;
@@ -157,6 +162,19 @@ namespace StoryFlow.UI.Templates
         /// <summary>Whether motion of the template's own runs, such as a typewriter: <see cref="IsSettled"/> waits for it.</summary>
         protected virtual bool Busy => false;
 
+        /// <summary>
+        /// Whether the line on screen is still revealing itself, such as while a typewriter types it. Read after
+        /// <see cref="ShowState"/>: a new line's options then wait, hidden and taking no input, for
+        /// <see cref="RevealOptions"/>.
+        /// </summary>
+        protected virtual bool Revealing => false;
+
+        /// <summary>
+        /// Completes the line's reveal at once, calling <see cref="RevealOptions"/>: a Stage click, Space or any other go
+        /// on does this while <see cref="Revealing"/>, in place of going on.
+        /// </summary>
+        protected virtual void CompleteReveal() { }
+
         // =====================================================================
         // Public
         // =====================================================================
@@ -183,6 +201,11 @@ namespace StoryFlow.UI.Templates
             }
             if (key == StoryFlowTemplateKey.Space)
             {
+                if (Revealing)
+                {
+                    CompleteReveal();
+                    return true;
+                }
                 if (!CanAdvanceNow()) return false;
                 Advance();
                 return true;
@@ -334,6 +357,7 @@ namespace StoryFlow.UI.Templates
             if (!Acts || IsDialogueActive()) return;
             Highlight(-1, StoryFlowHighlightSource.Keys);
             EndAnimations();
+            ReleaseOptions();
             Hide();
             GiveSelectionBack();
         }
@@ -389,7 +413,9 @@ namespace StoryFlow.UI.Templates
                 return;
             }
             FadeIn(lineGroup, lineFade, lineCurve);
+            ReleaseOptions();
             if (ButtonOptions(state).Count == 0) FinishFade(optionsGroup);
+            else if (Revealing) HoldOptions();
             else FadeIn(optionsGroup, optionsFade, optionsCurve);
         }
 
@@ -408,10 +434,26 @@ namespace StoryFlow.UI.Templates
             if (index >= 0 && index < options.Count) SelectOption(options[index].Id);
         }
 
-        /// <summary>Goes on from the line on screen when it can (<see cref="CanAdvanceNow"/>).</summary>
+        /// <summary>
+        /// Goes on from the line on screen when it can (<see cref="CanAdvanceNow"/>). While the line reveals itself it
+        /// completes the reveal instead.
+        /// </summary>
         protected internal void Advance()
         {
-            if (CanAdvanceNow()) AdvanceDialogue();
+            if (Revealing) CompleteReveal();
+            else if (CanAdvanceNow()) AdvanceDialogue();
+        }
+
+        /// <summary>
+        /// The line's reveal is over: the options it held back fade in over <see cref="optionsFade"/>. Does nothing
+        /// when no options wait.
+        /// </summary>
+        protected void RevealOptions()
+        {
+            if (!optionsHeld) return;
+            optionsHeld = false;
+            optionsGroup.blocksRaycasts = true;
+            FadeIn(optionsGroup, optionsFade, optionsCurve);
         }
 
         /// <summary>Ends the dialogue.</summary>
@@ -436,8 +478,11 @@ namespace StoryFlow.UI.Templates
                    !(shown.AudioAdvanceOnEnd && !shown.AudioAllowSkip);
         }
 
-        /// <summary>Whether the options take input: neither the template nor its options are fading in.</summary>
-        protected internal bool OptionsAcceptInput => !IsFading(frame) && !IsFading(optionsGroup);
+        /// <summary>
+        /// Whether the options take input: they don't wait for the line's reveal and neither the template nor they are
+        /// fading in.
+        /// </summary>
+        protected internal bool OptionsAcceptInput => !optionsHeld && !IsFading(frame) && !IsFading(optionsGroup);
 
         /// <summary>
         /// Highlights the option at <paramref name="index"/>, -1 or an index past the options for none, selecting its
@@ -919,6 +964,25 @@ namespace StoryFlow.UI.Templates
                 group.alpha = fades[i].To;
                 fades.RemoveAt(i);
             }
+        }
+
+        // The options wait for the line's reveal: clear, letting clicks through to the Stage.
+        private void HoldOptions()
+        {
+            if (optionsGroup == null) return;
+            StopFade(optionsGroup);
+            optionsHeld = true;
+            optionsGroup.alpha = 0f;
+            optionsGroup.blocksRaycasts = false;
+        }
+
+        // Options held for a reveal are let go at rest, shown and taking clicks.
+        private void ReleaseOptions()
+        {
+            if (!optionsHeld) return;
+            optionsHeld = false;
+            optionsGroup.alpha = 1f;
+            optionsGroup.blocksRaycasts = true;
         }
 
         // Ends every fade where it was going.

@@ -860,11 +860,15 @@ namespace StoryFlow.Tests
             Assert.That((int)BuiltInUIStyle.VisualNovel, Is.EqualTo(6));
         }
 
+        // Every style has its prefab now, so a style past the four names one no Resources folder holds: the component's
+        // own loading code finds nothing there, as it would for a template whose prefab is missing.
         [Test]
         public void ATemplateStyleWithoutItsPrefabLogsOneErrorAndTheDialogueRuns()
         {
-            LogAssert.Expect(LogType.Error, new Regex(Regex.Escape("StoryFlow/Templates/StoryFlowVisualNovel")));
-            var component = Start(Import("parity"), BuiltInUIStyle.VisualNovel);
+            var unknown = (BuiltInUIStyle)7;
+            LogAssert.Expect(LogType.Error, "[StoryFlow] No dialogue template prefab with a dialogue UI at " +
+                "Resources/StoryFlow/Templates/StoryFlow7 for the UI Style 7, so this dialogue runs with no UI.");
+            var component = Start(Import("parity"), unknown);
             Assert.That(component.DialogueUI == null, Is.True, "no UI");
             Assert.That(component.IsDialogueActive(), Is.True);
             Assert.That(NodeOf(component), Is.EqualTo(Narration));
