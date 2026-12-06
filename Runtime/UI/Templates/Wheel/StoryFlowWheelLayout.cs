@@ -302,6 +302,59 @@ namespace StoryFlow.UI.Templates
             return new WheelShade(dark, light);
         }
 
+        /// <summary>
+        /// <paramref name="shape"/>'s outline on the widget, a slot's segment, a stretch or a leader line: its points moved
+        /// to its box's place, as the runtime places the shape at its box and clips it to its outline.
+        /// </summary>
+        public static Vector2[] Placed(WheelShape shape) => shape.Points.Select(p => p + shape.Box.position).ToArray();
+
+        /// <summary>
+        /// A slot's label's box for a text <paramref name="height"/> tall: from its X across its Width, centred on its Y,
+        /// as the runtime's translateY(-50%) centres it.
+        /// </summary>
+        public static Rect LabelRect(WheelLabel label, float height) =>
+            new Rect(label.X, label.Y - height / 2f, label.Width, height);
+
+        /// <summary>
+        /// The <paramref name="edge"/> rim's line on <paramref name="g"/>, "outer" or "inner": the ring between the
+        /// ellipse of <see cref="RimRect"/> and one RIM inside it, as a border drawn inward lies, both about Centre.
+        /// </summary>
+        public static (Vector2 Centre, Vector2 Outer, Vector2 Inner) RimLine(WheelGeometry g, string edge)
+        {
+            var box = RimRect(g, edge);
+            var outer = box.size / 2f;
+            return (box.center, outer, outer - Vector2.one * (float)WHEEL.RIM);
+        }
+
+        /// <summary>
+        /// The arrow out (<paramref name="active"/>) or at rest on <paramref name="g"/>: how far it is slid out along its
+        /// angle (<see cref="PointerOut"/> or none), its scale (1 or IN_SCALE) and its opacity (1 or 0).
+        /// </summary>
+        public static (float Out, float Scale, float Opacity) PointerArrow(WheelGeometry g, bool active) =>
+            active ? (PointerOut(g), 1f, 1f) : (0f, (float)WHEEL_POINTER.IN_SCALE, 0f);
+
+        /// <summary>
+        /// The rest circle while the arrow is out (<paramref name="active"/>), shrunk to IN_SCALE about the hub and gone,
+        /// else whole at REST_OPACITY.
+        /// </summary>
+        public static (float Scale, float Opacity) PointerCircle(bool active) =>
+            active ? ((float)WHEEL_POINTER.IN_SCALE, 0f) : (1f, (float)WHEEL_POINTER.REST_OPACITY);
+
+        /// <summary>
+        /// <paramref name="point"/>, a point in <see cref="PointerBox"/> such as one of <see cref="PointerPoints"/>, on the
+        /// widget once the runtime's chain turns the box about its centre: scaleY(TILT) rotate(<paramref name="angle"/>)
+        /// translateX(<paramref name="distance"/>) scale(<paramref name="scale"/>), the last applied first.
+        /// </summary>
+        public static Vector2 PointerChain(WheelGeometry g, Vector2 point, float angle, float distance, float scale)
+        {
+            var box = PointerBox(g);
+            double x = (point.x - box.width / 2.0) * scale + distance;
+            double y = (point.y - box.height / 2.0) * scale;
+            double rad = angle * Math.PI / 180;
+            double cos = Math.Cos(rad), sin = Math.Sin(rad);
+            return new Vector2((float)(box.center.x + x * cos - y * sin), (float)(box.center.y + WHEEL.TILT * (x * sin + y * cos)));
+        }
+
         // To a thousandth, half up as JavaScript's Math.round rounds, where Math.Round takes a half to even or away from
         // zero.
         private static double Px3(double v) => Math.Floor(v * 1000 + 0.5) / 1000;

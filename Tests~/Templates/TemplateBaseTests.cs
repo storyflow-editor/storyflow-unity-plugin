@@ -24,8 +24,6 @@ namespace StoryFlow.Tests
     /// </summary>
     public class TemplateBaseTests : TemplateTestKit
     {
-        private const string Restarted = "[StoryFlow] Starting new dialogue while one is already active. Stopping previous dialogue.";
-
         // The option rows' fills: the sheets' Subtitles fills for normal, lit and disabled, and two the base must never
         // draw on an option, the raw hover and the press.
         private static readonly Color Fill = Hex("8291a266");

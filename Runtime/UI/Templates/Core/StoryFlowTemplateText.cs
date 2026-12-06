@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using System.Text.RegularExpressions;
+using StoryFlow.Data;
 
 namespace StoryFlow.UI.Templates
 {
@@ -21,6 +22,17 @@ namespace StoryFlow.UI.Templates
         {
             if (string.IsNullOrEmpty(text)) return "";
             return WhiteSpace.Replace(text, " ").Trim(' ');
+        }
+
+        /// <summary>
+        /// <paramref name="state"/>'s line as StoryFlow Editor's subtitle shows it: "Speaker: text", the text alone for
+        /// narration and "" while the line has no text. Its text blocks are not in it.
+        /// </summary>
+        public static string Subtitle(StoryFlowDialogueState state)
+        {
+            if (string.IsNullOrEmpty(state?.Text)) return "";
+            string speaker = state.Character != null ? state.Character.Name : null;
+            return string.IsNullOrEmpty(speaker) ? state.Text : speaker + ": " + state.Text;
         }
 
         /// <summary>

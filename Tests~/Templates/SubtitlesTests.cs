@@ -25,7 +25,6 @@ namespace StoryFlow.Tests
     public class SubtitlesTests : TemplateTestKit
     {
         private const string Prefab = "StoryFlow/Templates/StoryFlowSubtitles";
-        private const string Restarted = "[StoryFlow] Starting new dialogue while one is already active. Stopping previous dialogue.";
 
         // The parts the parity contract measures for Subtitles; Line, ShowReplies and Leave are sized by their text.
         private static readonly string[] Parts =
@@ -371,16 +370,6 @@ namespace StoryFlow.Tests
             var ui = (StoryFlowSubtitlesUI)component.DialogueUI;
             Stage(ui, 1920f);
             return (component, ui);
-        }
-
-        // A made-up line that goes on, said by speaker when given, with button options.
-        private static StoryFlowDialogueState Said(string text, string speaker = null, params string[] options)
-        {
-            var state = new StoryFlowDialogueState { NodeId = "made-up", Text = text, IsValid = true, CanAdvance = true };
-            if (speaker != null) state.Character = new StoryFlowCharacterData { Name = speaker };
-            for (int i = 0; i < options.Length; i++)
-                state.Options.Add(new StoryFlowOption { Id = "made-up-" + i, Text = options[i] });
-            return state;
         }
 
         // The text each shown row reads, Option1 first.

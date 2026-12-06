@@ -33,6 +33,9 @@ namespace StoryFlow.Tests
         protected const string Options6 = "82444aa3015e4e529f6e88441314c307";
         protected const string Last = "a39ca5eb08c94383b689b035e2a3eb7e";
 
+        /// <summary>The warning a start logs while a dialogue runs.</summary>
+        protected const string Restarted = "[StoryFlow] Starting new dialogue while one is already active. Stopping previous dialogue.";
+
         private static readonly Dictionary<string, StoryFlowProjectAsset> Imported = new Dictionary<string, StoryFlowProjectAsset>();
         private readonly List<GameObject> objects = new List<GameObject>();
         private HashSet<GameObject> rootsBefore;
@@ -258,6 +261,23 @@ namespace StoryFlow.Tests
         /// <summary>The text of the newest reply in <paramref name="component"/>'s dialogue log.</summary>
         protected static string LastReply(StoryFlowComponent component)
             => component.DialogueLog.LastOrDefault(entry => entry.Kind == StoryFlowDialogueLogEntryKind.Reply)?.Text;
+
+        /// <summary>A made-up line that goes on, said by <paramref name="speaker"/> when given, with button options.</summary>
+        protected static StoryFlowDialogueState Said(string text, string speaker = null, params string[] options)
+        {
+            var state = new StoryFlowDialogueState { NodeId = "made-up", Text = text, IsValid = true, CanAdvance = true };
+            if (speaker != null) state.Character = new StoryFlowCharacterData { Name = speaker };
+            for (int i = 0; i < options.Length; i++)
+                state.Options.Add(new StoryFlowOption { Id = "made-up-" + i, Text = options[i] });
+            return state;
+        }
+
+        /// <summary>
+        /// The object named <paramref name="name"/> under <paramref name="root"/> that is active in the hierarchy, where
+        /// two parts share a name and only one shows at a time; null when none is.
+        /// </summary>
+        protected static Transform Shown(Component root, string name)
+            => root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name && t.gameObject.activeInHierarchy);
 
         /// <summary>Waits until <paramref name="template"/> settles, at least a frame, and fails past <paramref name="seconds"/>.</summary>
         protected static IEnumerator WaitSettled(StoryFlowTemplateUI template, float seconds = 10f)

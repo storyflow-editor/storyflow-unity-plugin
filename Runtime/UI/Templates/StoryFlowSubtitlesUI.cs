@@ -61,7 +61,7 @@ namespace StoryFlow.UI.Templates
         {
             if (lineText != null)
             {
-                string text = StoryFlowTemplateText.Collapse(Subtitle(state));
+                string text = StoryFlowTemplateText.Collapse(StoryFlowTemplateText.Subtitle(state));
                 // An empty line shows no text, so the Line shrinks to its padding.
                 lineText.gameObject.SetActive(text.Length > 0);
                 lineText.richText = false;
@@ -83,15 +83,6 @@ namespace StoryFlow.UI.Templates
             showRepliesGroup.alpha = shown ? 1f : 0f;
             showRepliesGroup.blocksRaycasts = shown;
             showRepliesGroup.interactable = shown;
-        }
-
-        // The line as StoryFlow Editor's subtitle shows it: "Speaker: text", the text alone for narration and nothing while
-        // the line has no text.
-        private static string Subtitle(StoryFlowDialogueState state)
-        {
-            if (string.IsNullOrEmpty(state.Text)) return "";
-            string speaker = state.Character != null ? state.Character.Name : null;
-            return string.IsNullOrEmpty(speaker) ? state.Text : speaker + ": " + state.Text;
         }
     }
 }
