@@ -244,8 +244,11 @@ namespace StoryFlow.Tests
             Hover(rows[0]);
             AssertHighlight(template, 0, "hover highlights the first option");
             template.PressKey(StoryFlowTemplateKey.Down);
+            template.PressKey(StoryFlowTemplateKey.Up);
             Unhover(rows[0]);
-            AssertHighlight(template, 1, "a highlight the keys moved stays after the pointer leaves");
+            AssertHighlight(template, 0, "a highlight the keys gave the row under the pointer stays after it leaves");
+            template.PressKey(StoryFlowTemplateKey.Down);
+            AssertHighlight(template, 1, "Down moves the highlight on");
             template.Scroll(-1f);
             AssertHighlight(template, 2, "the mouse wheel turned down moves the highlight down");
             template.Scroll(1f);
