@@ -535,13 +535,14 @@ namespace StoryFlow.UI.Templates
                 int after = previous.GetSiblingIndex();
                 if (at != after + 1) row.transform.SetSiblingIndex(at < after ? after : after + 1);
                 previous = row.transform;
+                // Shown first: a label that has never woken loads TextMeshPro's default settings over these as it wakes.
+                row.gameObject.SetActive(true);
                 if (row.label != null)
                 {
                     row.label.richText = false;
                     row.label.parseCtrlCharacters = false;
                     row.label.text = format != null ? format(i, texts[i]) : texts[i];
                 }
-                row.gameObject.SetActive(true);
                 rows.Add(row);
             }
             for (int i = count + 1; ; i++)

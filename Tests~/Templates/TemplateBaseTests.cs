@@ -729,7 +729,7 @@ namespace StoryFlow.Tests
         }
 
         // ---------------------------------------------------------------------------------------------------------
-        // The options while the Stage fades in, and a missing OptionTemplate
+        // The options while the Stage fades in, the option rows and a missing OptionTemplate
         // ---------------------------------------------------------------------------------------------------------
 
         [UnityTest]
@@ -786,6 +786,65 @@ namespace StoryFlow.Tests
             component.SelectOption(component.GetCurrentDialogue().Options[0].Id);
             Assert.That(NodeOf(component), Is.EqualTo(Options6));
             Assert.That(template.Rows, Is.Empty, "line after line, with one error");
+        }
+
+        // The Options list also holds a Footer after the OptionTemplate, which the rows must stay before.
+        [UnityTest]
+        public IEnumerator TheRowsAreCopiesOfTheOptionTemplateKeptFromLineToLine()
+        {
+            var template = Build();
+            template.format = (index, text) => (index + 1) + ". <b>\\n" + text;
+            var model = Find(template, "OptionTemplate");
+            var footer = new GameObject("Footer", typeof(RectTransform)).transform;
+            footer.SetParent(model.parent, false);
+            var component = Start(Import("parity"), BuiltInUIStyle.None, template);
+            yield return ToOptions(template);
+            var three = OptionTexts(component);
+            AssertRows(template, model, footer, three, "three options");
+            var kept = template.Rows.ToList();
+            template.PressKey(StoryFlowTemplateKey.Digit1);
+            var six = OptionTexts(component);
+            AssertRows(template, model, footer, six, "six options");
+            Assert.That(template.Rows.Take(3), Is.EqualTo(kept), "the rows the last line had are kept");
+            var all = template.Rows.ToList();
+            yield return WaitSettled(template);
+            template.PressKey(StoryFlowTemplateKey.Digit1);
+            Assert.That(NodeOf(component), Is.EqualTo(Last));
+            Assert.That(template.Rows, Is.Empty);
+            Assert.That(all.All(row => row != null && !row.gameObject.activeSelf), Is.True, "a line without options hides every row and destroys none");
+            all[2].transform.SetSiblingIndex(0);
+            yield return WaitSettled(template);
+            component.GoBack();
+            AssertRows(template, model, footer, six, "the six options Back brought back, Option3 moved back after Option2");
+            Assert.That(template.Rows, Is.EqualTo(all), "on the same rows");
+            yield return WaitSettled(template);
+            component.GoBack();
+            Assert.That(NodeOf(component), Is.EqualTo(Options3));
+            AssertRows(template, model, footer, three, "the three options Back brought back");
+            Assert.That(all.Skip(3).All(row => !row.gameObject.activeSelf), Is.True, "the rows past the options are hidden");
+        }
+
+        // Each row is Option1, Option2 and so on in the options' order right after the hidden OptionTemplate, the Footer
+        // after every row, showing what the template's formatter makes of its text, drawn as written.
+        private static void AssertRows(TestTemplate template, Transform model, Transform footer, List<string> texts, string because)
+        {
+            Assert.That(model.gameObject.activeSelf, Is.False, because + ": the OptionTemplate stays hidden");
+            Assert.That(footer.GetSiblingIndex(), Is.EqualTo(footer.parent.childCount - 1), because + ": the Footer stays after the rows");
+            Assert.That(template.Rows.Count, Is.EqualTo(texts.Count), because);
+            for (int i = 0; i < texts.Count; i++)
+            {
+                var row = template.Rows[i];
+                Assert.That(row.name, Is.EqualTo("Option" + (i + 1)), because);
+                Assert.That(row.gameObject.activeSelf, Is.True, because + ": " + row.name + " shows");
+                Assert.That(row.transform.parent, Is.EqualTo(model.parent), because + ": " + row.name + " beside the OptionTemplate");
+                Assert.That(row.transform.GetSiblingIndex(), Is.EqualTo(model.GetSiblingIndex() + 1 + i), because + ": " + row.name + "'s place");
+                Assert.That(row.label.text, Is.EqualTo((i + 1) + ". <b>\\n" + texts[i]), because + ": " + row.name + "'s text");
+                row.label.ForceMeshUpdate();
+                Assert.That(row.label.GetParsedText(), Is.EqualTo(row.label.text), because + ": " + row.name + " draws its text as written");
+                // TextMeshPro 3.0.7 reads a written \n as a line break only in text typed in the Inspector, so the parsed
+                // text alone can't show this flag.
+                Assert.That(row.label.parseCtrlCharacters, Is.False, because + ": " + row.name + " reads no escapes");
+            }
         }
 
         // ---------------------------------------------------------------------------------------------------------
@@ -1168,6 +1227,7 @@ namespace StoryFlow.Tests
         public Transform optionsList;
         public bool busy;
         public bool overScrollable;
+        public Func<int, string, string> format;
         public readonly List<(StoryFlowTemplateShow how, string node)> Shown = new List<(StoryFlowTemplateShow how, string node)>();
         public readonly List<int> Highlights = new List<int>();
         public int LogRedraws;
@@ -1189,7 +1249,7 @@ namespace StoryFlow.Tests
         {
             Shown.Add((how, state.NodeId));
             line.text = StoryFlowTemplateText.Collapse(state.Text);
-            rows = ShowRows(optionsList, ButtonOptions(state).Select(option => option.Text).ToList());
+            rows = ShowRows(optionsList, ButtonOptions(state).Select(option => option.Text).ToList(), format);
         }
 
         protected override void OnHighlightChanged(int index) => Highlights.Add(index);
