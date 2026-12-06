@@ -51,7 +51,7 @@ namespace StoryFlow.UI.Templates
     /// still act, and a line without options still goes on.</para>
     /// <para><b>Clicks.</b> A left click on the Stage goes on from a line that can (<see cref="CanAdvanceNow"/>). So that
     /// clicks reach the Stage, every Graphic of the template that is not on or under a Selectable or a ScrollRect has
-    /// raycastTarget off.</para>
+    /// raycastTarget off, set once as the template first finds it.</para>
     /// <para><b>The selection.</b> When the dialogue ends or the template is destroyed, the object that was selected as
     /// the dialogue started is selected again, if it is still active and the selection is now one of the template's own
     /// objects or nothing. A selection the game made during the dialogue stays.</para>
@@ -100,6 +100,8 @@ namespace StoryFlow.UI.Templates
 
         private readonly List<FadeEntry> fades = new List<FadeEntry>();
         private readonly HashSet<Button> boundRows = new HashSet<Button>();
+        private readonly List<Graphic> graphicsFound = new List<Graphic>();
+        private readonly HashSet<Graphic> graphicsPassed = new HashSet<Graphic>();
         private StoryFlowTemplateStage stage;
         private CanvasGroup lineGroup;
         private CanvasGroup optionsGroup;
@@ -802,10 +804,15 @@ namespace StoryFlow.UI.Templates
             button.navigation = navigation;
         }
 
+        // Each Graphic is looked at once, the first pass that finds it: a long log adds an entry or two a line, and
+        // looking again at every entry on every line took milliseconds.
         private void LetClicksThrough()
         {
-            foreach (var graphic in GetComponentsInChildren<Graphic>(true))
-                if (!(graphic is StoryFlowTemplateStage) && !TakesClicks(graphic.transform)) graphic.raycastTarget = false;
+            GetComponentsInChildren(true, graphicsFound);
+            foreach (var graphic in graphicsFound)
+                if (graphicsPassed.Add(graphic) && !(graphic is StoryFlowTemplateStage) && !TakesClicks(graphic.transform))
+                    graphic.raycastTarget = false;
+            graphicsFound.Clear();
         }
 
         private bool TakesClicks(Transform part)

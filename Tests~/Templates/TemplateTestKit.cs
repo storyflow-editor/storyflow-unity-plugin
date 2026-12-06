@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using StoryFlow.Data;
 using StoryFlow.UI;
@@ -243,6 +244,27 @@ namespace StoryFlow.Tests
             ExecuteEvents.Execute(target.gameObject, Pointer(false), ExecuteEvents.pointerClickHandler);
         }
 
+        /// <summary>
+        /// A left click on <paramref name="target"/> as the input module sends one: down, up and the click each go to the
+        /// nearest object on or above the target that takes them, so a click on a part that takes none reaches the Stage.
+        /// </summary>
+        protected static void ClickThrough(Component target)
+        {
+            var pointer = Pointer(false);
+            ExecuteEvents.ExecuteHierarchy(target.gameObject, pointer, ExecuteEvents.pointerDownHandler);
+            ExecuteEvents.ExecuteHierarchy(target.gameObject, pointer, ExecuteEvents.pointerUpHandler);
+            ExecuteEvents.ExecuteHierarchy(target.gameObject, pointer, ExecuteEvents.pointerClickHandler);
+        }
+
+        /// <summary>
+        /// The mouse wheel turned by <paramref name="lines"/> over <paramref name="target"/>, above 0 away from the player:
+        /// the input module's scroll, sent to the nearest object on or above the target that takes it. The template's own
+        /// answer to the turn is <see cref="StoryFlowTemplateUI.Scroll"/>, which a test calls too.
+        /// </summary>
+        protected static void WheelOver(Component target, float lines)
+            => ExecuteEvents.ExecuteHierarchy(target.gameObject, new PointerEventData(EventSystem.current) { scrollDelta = new Vector2(0f, lines) },
+                ExecuteEvents.scrollHandler);
+
         /// <summary>The input module's submit on <paramref name="target"/>, as Enter or a gamepad's button sends it.</summary>
         protected static void Submit(Component target)
             => ExecuteEvents.Execute(target.gameObject, new BaseEventData(EventSystem.current), ExecuteEvents.submitHandler);
@@ -271,6 +293,16 @@ namespace StoryFlow.Tests
                 state.Options.Add(new StoryFlowOption { Id = "made-up-" + i, Text = options[i] });
             return state;
         }
+
+        /// <summary>A line's entry of a dialogue log, as the component logs one, with its text blocks after it.</summary>
+        protected static StoryFlowDialogueLogEntry LoggedLine(long sequence, string text, string speaker = "", params string[] blocks)
+            => (StoryFlowDialogueLogEntry)typeof(StoryFlowDialogueLogEntry).GetMethod("Line", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { sequence, "node-" + sequence, speaker, text, (IReadOnlyList<string>)blocks });
+
+        /// <summary>A reply's entry of a dialogue log, as the component logs one.</summary>
+        protected static StoryFlowDialogueLogEntry LoggedReply(long sequence, string text)
+            => (StoryFlowDialogueLogEntry)typeof(StoryFlowDialogueLogEntry).GetMethod("Reply", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { sequence, text });
 
         /// <summary>
         /// The object named <paramref name="name"/> under <paramref name="root"/> that is active in the hierarchy, where
