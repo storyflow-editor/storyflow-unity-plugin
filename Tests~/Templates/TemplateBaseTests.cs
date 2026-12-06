@@ -313,7 +313,7 @@ namespace StoryFlow.Tests
             AssertLook(back, StoryFlowButtonLook.Disabled, Color.clear, Color.gray, "Back disabled on the first line");
         }
 
-        // Hover (b): a row a new line keeps under the still pointer is unlit until the pointer moves over it.
+        // A row a new line keeps under the still pointer is unlit until the pointer moves over it.
         [UnityTest]
         public IEnumerator ARowArrivingUnderAStillPointerStaysUnlitUntilThePointerMoves()
         {
@@ -341,7 +341,7 @@ namespace StoryFlow.Tests
             Assert.That(LastReply(component), Is.EqualTo(six[2]));
         }
 
-        // Hover (c): a press dragged off an option leaves it unlit; dragged onto another, the one under the pointer lights.
+        // A press dragged off an option leaves it unlit; dragged onto another, the one under the pointer lights.
         [UnityTest]
         public IEnumerator APressDraggedOffAnOptionLeavesItUnlit()
         {
@@ -373,7 +373,7 @@ namespace StoryFlow.Tests
             Assert.That(LastReply(component), Is.EqualTo(three[2]));
         }
 
-        // Hover (d): a keyboard highlight on a kept row does not carry into the next line.
+        // A keyboard highlight on a kept row does not carry into the next line.
         [UnityTest]
         public IEnumerator AKeyboardHighlightDoesNotCarryIntoTheNextLine()
         {
