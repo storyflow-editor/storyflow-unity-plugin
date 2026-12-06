@@ -176,7 +176,9 @@ namespace StoryFlow.Tests
         /// <summary>Every object of type <typeparamref name="T"/> in the loaded scenes.</summary>
         protected static T[] All<T>() where T : Object
         {
-#if UNITY_2023_1_OR_NEWER
+#if UNITY_6000_6_OR_NEWER
+            return Object.FindObjectsByType<T>();
+#elif UNITY_2023_1_OR_NEWER
             return Object.FindObjectsByType<T>(FindObjectsSortMode.None);
 #else
             return Object.FindObjectsOfType<T>();

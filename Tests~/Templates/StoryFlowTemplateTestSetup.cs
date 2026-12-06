@@ -47,7 +47,10 @@ public static class StoryFlowTemplateTestSetup
         Require(File.Exists(essentials), "TextMeshPro Essential Resources package is missing: " + essentials);
         // A fresh Unity project has the TMP code package but no default font.
         // Import the same Essentials a user imports before using TMP-based UI.
+        // Unity 6.6 marks ImportPackage obsolete for UnityEditor.AssetPackage, which 2022.3 lacks.
+#pragma warning disable CS0618
         AssetDatabase.ImportPackage(essentials, false);
+#pragma warning restore CS0618
         return false;
     }
 

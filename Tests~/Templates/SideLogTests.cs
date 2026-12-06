@@ -565,8 +565,9 @@ namespace StoryFlow.Tests
         }
 
 #if STORYFLOW_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
-        // The same notch through the Input System's UI module: a test mouse queues one Windows notch, 120, which Input
-        // System 1.7's module hands on as 6 lines. The log still scrolls 81 du.
+        // The same notch through the Input System's UI module: a test mouse queues one notch, which Input System 1.7's
+        // module hands on as 6 lines (a Windows notch is 120 there) and 1.8 on as its scrollDeltaPerTick lines (a notch
+        // is the runtime's scrollWheelDeltaPerTick there). The log still scrolls 81 du.
         [UnityTest]
         public IEnumerator ANotchOfTheInputSystemWheelScrollsTheLog81()
         {
@@ -586,7 +587,9 @@ namespace StoryFlow.Tests
                 yield return null;
                 yield return null;
                 float end = ui.scroll.content.anchoredPosition.y;
-                InputSystem.QueueStateEvent(mouse, new MouseState { position = at, scroll = new Vector2(0f, 120f) });
+                float notch = OneNotch();
+                TestContext.WriteLine("One notch reads as " + notch + " on the mouse.");
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = at, scroll = new Vector2(0f, notch) });
                 yield return null;
                 yield return null;
                 Assert.That(end - ui.scroll.content.anchoredPosition.y, Is.EqualTo(81f).Within(0.01f), "one notch up scrolls the log 81 du");
@@ -597,6 +600,17 @@ namespace StoryFlow.Tests
                 settings.backgroundBehavior = background;
                 settings.editorInputBehaviorInPlayMode = editorInput;
             }
+        }
+
+        // What one notch of the wheel reads as on the mouse. Input System 1.8 on divides the scroll by its internal
+        // InputSystem.scrollWheelDeltaPerTick, a property or a constant by platform; 1.7 has none and reads Windows' 120.
+        private static float OneNotch()
+        {
+            const BindingFlags Internal = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+            var property = typeof(InputSystem).GetProperty("scrollWheelDeltaPerTick", Internal);
+            if (property != null) return (float)property.GetValue(null);
+            var field = typeof(InputSystem).GetField("scrollWheelDeltaPerTick", Internal);
+            return field != null ? (float)field.GetValue(null) : 120f;
         }
 #endif
 

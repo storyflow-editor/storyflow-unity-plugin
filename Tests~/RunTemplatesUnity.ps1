@@ -1,7 +1,9 @@
 param(
     [string]$UnityPath = 'C:\Program Files\Unity\Hub\Editor\2022.3.62f3\Editor\Unity.exe',
     [string]$Workspace = (Join-Path $env:TEMP 'storyflow-templates-unity-2022'),
-    [switch]$InputSystem
+    [switch]$InputSystem,
+    # 1.7.0 doesn't compile on Unity 6.6, which makes its untyped TreeView an error; give that 1.20.0, its own minimum.
+    [string]$InputSystemVersion = '1.7.0'
 )
 # The template tests (Tests~\Templates) in a disposable Unity project. The package goes in as an embedded copy, so no
 # run writes into this checkout. Unity runs hidden, twice: the setup readies the project, then the PlayMode tests run.
@@ -72,7 +74,7 @@ $dependencies = [ordered]@{
     'com.unity.test-framework' = Get-BuiltInVersion 'com.unity.test-framework' '1.1.33'
     'com.unity.ugui' = Get-BuiltInVersion 'com.unity.ugui' '1.0.0'
 }
-if ($InputSystem) { $dependencies['com.unity.inputsystem'] = '1.7.0' }
+if ($InputSystem) { $dependencies['com.unity.inputsystem'] = $InputSystemVersion }
 Get-ChildItem -LiteralPath $builtIn -Directory | Where-Object { $_.Name -like 'com.unity.modules.*' } | ForEach-Object { $dependencies[$_.Name] = '1.0.0' }
 @{ dependencies = $dependencies } | ConvertTo-Json -Depth 10 | Set-Content "$Workspace\Packages\manifest.json"
 # Without ProjectVersion.txt Unity opens the workspace as a new project and adds its new-project packages (Ads,
