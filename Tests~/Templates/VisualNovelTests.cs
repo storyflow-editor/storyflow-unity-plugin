@@ -394,6 +394,42 @@ namespace StoryFlow.Tests
             Assert.That(NodeOf(component), Is.EqualTo(Last));
         }
 
+        // U6 and the sheet's line 385: options an Update brings in while the line types, as a variable write or an input
+        // does, wait hidden for the reveal as a fresh line's do and take no input meanwhile; the typing carries on.
+        [UnityTest]
+        public IEnumerator OptionsAnUpdateBringsInWhileTheLineTypesWaitForTheReveal()
+        {
+            var (component, ui) = Staged();
+            var line = ui.lineText;
+            while (line.maxVisibleCharacters < 5) yield return null;
+            int typed = line.maxVisibleCharacters;
+            ui.HandleDialogueUpdated(Said(NarrationText, null, "Wait.", "Go on."));
+            Assert.That(line.text, Is.EqualTo(NarrationText));
+            Assert.That(line.maxVisibleCharacters, Is.InRange(typed, NarrationText.Length - 1), "the Update leaves the typing where it was");
+            Assert.That(ui.IsSettled, Is.False, "it still types");
+            var options = ui.options.GetComponent<CanvasGroup>();
+            Assert.That(Find(ui, "Option2"), Is.Not.Null, "the Update drew its rows");
+            Assert.That(Drawn(ui.options), Is.False, "but no option shows while the line types");
+            Assert.That(options.blocksRaycasts, Is.False, "and none takes a click");
+            Assert.That(ui.PressKey(StoryFlowTemplateKey.Digit1), Is.False, "nor a key");
+            Assert.That(ui.PressKey(StoryFlowTemplateKey.Down), Is.False);
+            float updatedAt = Time.unscaledTime;
+            while (Time.unscaledTime < updatedAt + 0.2f) yield return null;
+            Assert.That(line.maxVisibleCharacters, Is.GreaterThan(typed), "the typing carries on");
+            Assert.That(line.maxVisibleCharacters, Is.LessThan(NarrationText.Length), "rather than starting again or ending");
+            Assert.That(Drawn(ui.options), Is.False, "the options still wait");
+            Assert.That(options.blocksRaycasts, Is.False);
+
+            ClickThrough(line);
+            Assert.That(NodeOf(component), Is.EqualTo(Narration), "a Stage click completes the line");
+            Assert.That(line.maxVisibleCharacters, Is.GreaterThanOrEqualTo(NarrationText.Length));
+            Assert.That(options.blocksRaycasts, Is.True, "the options take clicks again");
+            yield return WaitSettled(ui);
+            Assert.That(options.alpha, Is.EqualTo(1f), "and have faded in");
+            Assert.That(Drawn(Find(ui, "Option2")), Is.True);
+            Assert.That(ui.PressKey(StoryFlowTemplateKey.Down), Is.True, "and now take the keys");
+        }
+
         // Space completes a line that types, then goes on; the Continue shows from a line's start on a line that goes on
         // and hides on a line with options (sheet 7.10).
         [UnityTest]

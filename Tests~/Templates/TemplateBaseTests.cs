@@ -445,6 +445,68 @@ namespace StoryFlow.Tests
             Assert.That(template.AdvancesNow(), Is.True);
         }
 
+        // The reveal hooks: while a line reveals itself its options wait hidden and take no input, a fresh line's and
+        // those an Update brings in alike; a Stage click and Space complete the reveal rather than go on, and the
+        // options then fade in; the end of the dialogue lets held options go at rest. A template that never reveals
+        // (Subtitles, the Wheel and the Side Log) never holds them, as every other test here shows.
+        [UnityTest]
+        public IEnumerator ARevealingLineHoldsItsOptionsUntilTheReveal()
+        {
+            var template = Build();
+            var component = Start(Import("parity"), BuiltInUIStyle.None, template);
+            var stage = template.GetComponentInChildren<StoryFlowTemplateStage>();
+            var options = template.OptionsGroup;
+            yield return WaitSettled(template);
+            component.AdvanceDialogue();
+            template.revealing = true;
+            component.AdvanceDialogue();
+            Assert.That(NodeOf(component), Is.EqualTo(Options3));
+            Assert.That(template.Rows.Count, Is.EqualTo(3));
+            Assert.That(options.alpha, Is.EqualTo(0f), "a fresh line's options wait hidden while it reveals");
+            Assert.That(options.blocksRaycasts, Is.False, "taking no click");
+            Assert.That(template.TakesOptions, Is.False);
+            Assert.That(template.PressKey(StoryFlowTemplateKey.Digit1), Is.False, "nor a key");
+            yield return null;
+            Assert.That(options.alpha, Is.EqualTo(0f), "no fade runs while they wait");
+
+            Click(stage);
+            Assert.That(template.Completed, Is.EqualTo(1), "a Stage click completes the reveal");
+            Assert.That(NodeOf(component), Is.EqualTo(Options3), "and goes nowhere");
+            Assert.That(options.blocksRaycasts, Is.True, "the options take clicks again");
+            Assert.That(template.TakesOptions, Is.False, "once they have faded in");
+            yield return WaitSettled(template);
+            Assert.That(options.alpha, Is.EqualTo(1f));
+            Assert.That(template.TakesOptions, Is.True);
+
+            // An Update that brings options in while the line reveals holds them as a fresh line does.
+            var said = Said("A line.");
+            template.HandleDialogueUpdated(said);
+            Assert.That(template.Shown.Last().how, Is.EqualTo(StoryFlowTemplateShow.Update));
+            template.revealing = true;
+            said.Options.Add(new StoryFlowOption { Id = "yes", Text = "Yes." });
+            template.HandleDialogueUpdated(said);
+            Assert.That(template.Shown.Last().how, Is.EqualTo(StoryFlowTemplateShow.Update));
+            Assert.That(template.Rows.Count, Is.EqualTo(1));
+            Assert.That(options.alpha, Is.EqualTo(0f), "options an Update brings in wait hidden while the line reveals");
+            Assert.That(options.blocksRaycasts, Is.False);
+            Assert.That(template.TakesOptions, Is.False);
+            Assert.That(template.PressKey(StoryFlowTemplateKey.Digit1), Is.False);
+            Assert.That(template.PressKey(StoryFlowTemplateKey.Space), Is.True, "Space completes the reveal");
+            Assert.That(template.Completed, Is.EqualTo(2));
+            yield return WaitSettled(template);
+            Assert.That(options.alpha, Is.EqualTo(1f), "then they fade in");
+            Assert.That(template.TakesOptions, Is.True);
+
+            // Held options are let go at rest when the dialogue ends.
+            template.revealing = true;
+            template.HandleDialogueUpdated(component.GetCurrentDialogue());
+            Assert.That(options.alpha, Is.EqualTo(0f));
+            component.StopDialogue();
+            Assert.That(options.alpha, Is.EqualTo(1f), "the end of the dialogue lets them go at rest");
+            Assert.That(options.blocksRaycasts, Is.True);
+            template.revealing = false;
+        }
+
         // ---------------------------------------------------------------------------------------------------------
         // Bindings, the log and fades
         // ---------------------------------------------------------------------------------------------------------
@@ -866,6 +928,8 @@ namespace StoryFlow.Tests
         public void ATemplateStyleWithoutItsPrefabLogsOneErrorAndTheDialogueRuns()
         {
             var unknown = (BuiltInUIStyle)7;
+            Assert.That(Enum.IsDefined(typeof(BuiltInUIStyle), unknown), Is.False,
+                "this seam needs UI Style 7 to stay unnamed: pick a value past the last style");
             LogAssert.Expect(LogType.Error, "[StoryFlow] No dialogue template prefab with a dialogue UI at " +
                 "Resources/StoryFlow/Templates/StoryFlow7 for the UI Style 7, so this dialogue runs with no UI.");
             var component = Start(Import("parity"), unknown);
@@ -1177,6 +1241,8 @@ namespace StoryFlow.Tests
         public TMP_Text line;
         public Transform optionsList;
         public bool busy;
+        public bool revealing;
+        public int Completed;
         public bool overScrollable;
         public Func<int, string, string> format;
         public readonly List<(StoryFlowTemplateShow how, string node)> Shown = new List<(StoryFlowTemplateShow how, string node)>();
@@ -1195,6 +1261,14 @@ namespace StoryFlow.Tests
 
         protected override IReadOnlyList<Selectable> OptionControls => rows;
         protected override bool Busy => busy;
+        protected override bool Revealing => revealing;
+
+        protected override void CompleteReveal()
+        {
+            Completed++;
+            revealing = false;
+            RevealOptions();
+        }
 
         protected override void ShowState(StoryFlowDialogueState state, StoryFlowTemplateShow how)
         {

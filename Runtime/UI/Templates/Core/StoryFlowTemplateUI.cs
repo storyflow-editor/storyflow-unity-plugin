@@ -164,8 +164,8 @@ namespace StoryFlow.UI.Templates
 
         /// <summary>
         /// Whether the line on screen is still revealing itself, such as while a typewriter types it. Read after
-        /// <see cref="ShowState"/>: a new line's options then wait, hidden and taking no input, for
-        /// <see cref="RevealOptions"/>.
+        /// <see cref="ShowState"/>: a new line's options, and options an Update brings in, then wait, hidden and taking
+        /// no input, for <see cref="RevealOptions"/>.
         /// </summary>
         protected virtual bool Revealing => false;
 
@@ -409,6 +409,8 @@ namespace StoryFlow.UI.Templates
             LetClicksThrough();
             if (!fresh)
             {
+                // Options an Update brings in while the line reveals itself wait for the reveal too.
+                if (Revealing && ButtonOptions(state).Count > 0) HoldOptions();
                 Rehighlight();
                 return;
             }
