@@ -23,6 +23,14 @@ namespace StoryFlow
         Portrait,
         /// <summary>No fallback UI is created. Use when handling dialogue rendering yourself via C# events on StoryFlowComponent.</summary>
         None,
+        /// <summary>The Subtitles template from StoryFlow Editor's Library: a centred subtitle with the replies listed above it.</summary>
+        Subtitles = 3,
+        /// <summary>The Dialogue Wheel template from StoryFlow Editor's Library: replies on a ring near the bottom of the screen.</summary>
+        DialogueWheel = 4,
+        /// <summary>The Side Log template from StoryFlow Editor's Library: a side column that keeps the whole conversation.</summary>
+        SideLog = 5,
+        /// <summary>The Visual Novel template from StoryFlow Editor's Library: a large portrait over a text box, with the scene behind.</summary>
+        VisualNovel = 6,
     }
 
     /// <summary>
@@ -55,7 +63,7 @@ namespace StoryFlow
         [Tooltip("Optional dialogue UI handler. Receives dialogue state updates for rendering. When not assigned, a built-in UI is auto-created based on the selected UI Style (or skipped entirely when UIStyle is set to None).")]
         public StoryFlowDialogueUI DialogueUI;
 
-        [Tooltip("Built-in UI style used when no DialogueUI is assigned. Default shows the character portrait inside the dialogue panel. Portrait shows a large character image anchored to the bottom center of the screen. None disables the fallback so you can handle rendering yourself via C# events.")]
+        [Tooltip("Built-in UI style used when no DialogueUI is assigned. Default shows the character portrait inside the dialogue panel. Portrait shows a large character image anchored to the bottom center of the screen. None disables the fallback so you can handle rendering yourself via C# events. Subtitles, Dialogue Wheel, Side Log and Visual Novel create the matching dialogue template from StoryFlow Editor's Library.")]
         public BuiltInUIStyle UIStyle = BuiltInUIStyle.Default;
 
         [Header("Debugging")]
@@ -3616,14 +3624,27 @@ namespace StoryFlow
             OnScriptStarted = null;
             OnScriptEnded = null;
             OnDialogueLogChanged = null;
+
+            // A template a UI Style made goes with its component; one the game assigned stays.
+            if (ownedTemplate != null) Destroy(ownedTemplate);
+            ownedTemplate = null;
         }
 
         // =====================================================================
         // Fallback UI
         // =====================================================================
 
+        // The template instance a template UI Style made, which this component destroys with itself.
+        private GameObject ownedTemplate;
+
         private void CreateFallbackUI()
         {
+            if (UIStyle >= BuiltInUIStyle.Subtitles)
+            {
+                CreateTemplateUI();
+                return;
+            }
+
             string typeName = UIStyle == BuiltInUIStyle.Portrait
                 ? "StoryFlow.UI.StoryFlowRuntimeUIPortrait"
                 : "StoryFlow.UI.StoryFlowRuntimeUI";
@@ -3637,6 +3658,29 @@ namespace StoryFlow
                 uiType.GetMethod("Build")?.Invoke(runtimeUI, null);
                 DialogueUI = runtimeUI as StoryFlow.UI.StoryFlowDialogueUI;
             }
+        }
+
+        /// <summary>
+        /// Makes the template the UI Style names from its prefab in a Resources folder, as a root of the active scene
+        /// that this component owns. Without the prefab, or with no dialogue UI on it, it logs one error and the
+        /// dialogue runs with no UI.
+        /// </summary>
+        private void CreateTemplateUI()
+        {
+            string path = "StoryFlow/Templates/StoryFlow" + UIStyle;
+            var prefab = Resources.Load<GameObject>(path);
+            var instance = prefab != null ? Instantiate(prefab) : null;
+            var ui = instance != null ? instance.GetComponent<StoryFlow.UI.StoryFlowDialogueUI>() : null;
+            if (ui == null)
+            {
+                if (instance != null) Destroy(instance);
+                Debug.LogError($"[StoryFlow] No dialogue template prefab with a dialogue UI at Resources/{path} for the UI Style {UIStyle}, so this dialogue runs with no UI.");
+                return;
+            }
+
+            if (ownedTemplate != null) Destroy(ownedTemplate);
+            ownedTemplate = instance;
+            DialogueUI = ui;
         }
     }
 }
