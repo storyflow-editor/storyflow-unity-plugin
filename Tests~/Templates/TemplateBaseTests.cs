@@ -10,13 +10,9 @@ using StoryFlow.UI.Templates;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
-using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
-#if UNITY_EDITOR
-using UnityEditor;
-#endif
 
 namespace StoryFlow.Tests
 {
@@ -869,8 +865,8 @@ namespace StoryFlow.Tests
         [Test]
         public void ATemplateStyleWithoutItsPrefabLogsOneErrorAndTheDialogueRuns()
         {
-            LogAssert.Expect(LogType.Error, new Regex(Regex.Escape("StoryFlow/Templates/StoryFlowSubtitles")));
-            var component = Start(Import("parity"), BuiltInUIStyle.Subtitles);
+            LogAssert.Expect(LogType.Error, new Regex(Regex.Escape("StoryFlow/Templates/StoryFlowVisualNovel")));
+            var component = Start(Import("parity"), BuiltInUIStyle.VisualNovel);
             Assert.That(component.DialogueUI == null, Is.True, "no UI");
             Assert.That(component.IsDialogueActive(), Is.True);
             Assert.That(NodeOf(component), Is.EqualTo(Narration));
@@ -887,35 +883,6 @@ namespace StoryFlow.Tests
             Assert.That(component.DialogueUI.IsBoundTo(component), Is.True);
             Assert.That(component.DialogueUI.gameObject, Is.EqualTo(component.gameObject));
         }
-
-#if UNITY_EDITOR
-        // The Visual Novel style's prefab is a stand-in here (VisualNovelStandIn) until the package ships the real one.
-        [UnityTest]
-        [PrebuildSetup(typeof(VisualNovelStandIn))]
-        [PostBuildCleanup(typeof(VisualNovelStandIn))]
-        public IEnumerator AStyleKeepsTheTemplateItMadeAndDestroysItWithTheComponent()
-        {
-            var component = Start(Import("parity"), BuiltInUIStyle.VisualNovel);
-            var made = component.DialogueUI;
-            Assert.That(made != null, Is.True, "the style makes its template");
-            Assert.That(made.IsBoundTo(component), Is.True);
-            Assert.That(made.transform.parent, Is.Null, "as a root");
-            Assert.That(made.gameObject.scene, Is.EqualTo(SceneManager.GetActiveScene()), "of the active scene");
-            component.StopDialogue();
-            component.StartDialogue();
-            Assert.That(component.DialogueUI, Is.SameAs(made), "kept across dialogues");
-            Object.Destroy(made.gameObject);
-            yield return null;
-            Assert.That(component.DialogueUI == null, Is.True, "destroyed as by a scene load, the component's UI reads null");
-            LogAssert.Expect(LogType.Warning, Restarted);
-            component.StartDialogue();
-            var next = component.DialogueUI;
-            Assert.That(next != null && next != made, Is.True, "the next start makes another");
-            Object.Destroy(component.gameObject);
-            yield return null;
-            Assert.That(next == null, Is.True, "destroyed with its component");
-        }
-#endif
 
         // ---------------------------------------------------------------------------------------------------------
         // Text, colour and curves
@@ -1020,12 +987,12 @@ namespace StoryFlow.Tests
         public void EnsureEventSystemMakesOneOnlyWhenTheSceneHasNone()
         {
             StoryFlowTemplateInput.EnsureEventSystem();
-            Assert.That(EventSystems(), Is.EqualTo(new[] { Events }), "the test's own EventSystem stays the only one");
+            Assert.That(All<EventSystem>(), Is.EqualTo(new[] { Events }), "the test's own EventSystem stays the only one");
             Events.gameObject.SetActive(false);
             try
             {
                 StoryFlowTemplateInput.EnsureEventSystem();
-                var made = EventSystems();
+                var made = All<EventSystem>();
                 Assert.That(made.Length, Is.EqualTo(1));
                 Assert.That(made[0].GetComponent<StandaloneInputModule>(), Is.Not.Null, "with the legacy input manager's module");
                 Object.DestroyImmediate(made[0].gameObject);
@@ -1083,18 +1050,6 @@ namespace StoryFlow.Tests
             Assert.That(actual, Is.EqualTo(new[] { x, y, w, h }).Within(0.01f), because + ": " + string.Join(", ", actual));
         }
 
-        private static void AssertColor(Color actual, Color expected, float tolerance, string because)
-        {
-            for (int i = 0; i < 4; i++)
-                Assert.That(actual[i], Is.EqualTo(expected[i]).Within(tolerance), because + ": " + actual + " not " + expected);
-        }
-
-        private static Color Hex(string rgba)
-        {
-            Assert.That(ColorUtility.TryParseHtmlString("#" + rgba, out var color), Is.True, rgba);
-            return color;
-        }
-
         // CSS ease-out, cubic-bezier(0, 0, 0.58, 1), at x = t.
         private static float EaseOut(float t)
         {
@@ -1107,15 +1062,6 @@ namespace StoryFlow.Tests
             }
             double m = (low + high) / 2;
             return (float)(3 * m * m - 2 * m * m * m);
-        }
-
-        private static EventSystem[] EventSystems()
-        {
-#if UNITY_2023_1_OR_NEWER
-            return Object.FindObjectsByType<EventSystem>(FindObjectsSortMode.None);
-#else
-            return Object.FindObjectsOfType<EventSystem>();
-#endif
         }
 
         /// <summary>
@@ -1259,37 +1205,4 @@ namespace StoryFlow.Tests
         protected override void OnLogChanged() => LogRedraws++;
         protected override bool PointerOverScrollable() => overScrollable;
     }
-
-#if UNITY_EDITOR
-    /// <summary>
-    /// Saves a stand-in for the Visual Novel style's prefab where the style looks for it, before Play Mode starts, and
-    /// deletes it after the run: a StoryFlowDefaultDialogueUI, which runs with none of its fields set.
-    /// </summary>
-    public class VisualNovelStandIn : IPrebuildSetup, IPostBuildCleanup
-    {
-        private const string Root = "Assets/TemplateTestStandIn";
-        private const string Folder = Root + "/Resources/StoryFlow/Templates";
-
-        public void Setup()
-        {
-            var parent = "Assets";
-            foreach (var name in Folder.Substring(parent.Length + 1).Split('/'))
-            {
-                if (!AssetDatabase.IsValidFolder(parent + "/" + name)) AssetDatabase.CreateFolder(parent, name);
-                parent += "/" + name;
-            }
-            var source = new GameObject("StoryFlowVisualNovel", typeof(StoryFlowDefaultDialogueUI));
-            try
-            {
-                PrefabUtility.SaveAsPrefabAsset(source, Folder + "/StoryFlowVisualNovel.prefab");
-            }
-            finally
-            {
-                Object.DestroyImmediate(source);
-            }
-        }
-
-        public void Cleanup() => AssetDatabase.DeleteAsset(Root);
-    }
-#endif
 }

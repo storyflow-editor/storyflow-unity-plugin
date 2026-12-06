@@ -149,6 +149,56 @@ namespace StoryFlow.Tests
         protected static Transform Find(Component root, string name)
             => root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name);
 
+        /// <summary>
+        /// Whether <paramref name="part"/> is drawn, as StoryFlow Editor's capture measures a part: active, of some
+        /// size and not made clear by a CanvasGroup on it or above it. A missing part is not drawn.
+        /// </summary>
+        protected static bool Drawn(Component part)
+        {
+            if (part == null || !part.gameObject.activeInHierarchy) return false;
+            Canvas.ForceUpdateCanvases();
+            var rect = ((RectTransform)part.transform).rect;
+            if (rect.width <= 0f || rect.height <= 0f) return false;
+            for (var at = part.transform; at != null; at = at.parent)
+            {
+                var group = at.GetComponent<CanvasGroup>();
+                if (group == null || !group.enabled) continue;
+                if (group.alpha <= 0f) return false;
+                if (group.ignoreParentGroups) break;
+            }
+            return true;
+        }
+
+        /// <summary>Every object of type <typeparamref name="T"/> in the loaded scenes.</summary>
+        protected static T[] All<T>() where T : Object
+        {
+#if UNITY_2023_1_OR_NEWER
+            return Object.FindObjectsByType<T>(FindObjectsSortMode.None);
+#else
+            return Object.FindObjectsOfType<T>();
+#endif
+        }
+
+        /// <summary>Checks a rect <see cref="RectOf"/> gave against [x, y, w, h], each within <paramref name="tolerance"/> du.</summary>
+        protected static void AssertNear(float[] actual, float[] expected, float tolerance, string because)
+        {
+            Assert.That(actual, Is.EqualTo(expected).Within(tolerance), because + ": got " + string.Join(", ", actual));
+        }
+
+        /// <summary>Checks each channel of <paramref name="actual"/> within <paramref name="tolerance"/>.</summary>
+        protected static void AssertColor(Color actual, Color expected, float tolerance, string because)
+        {
+            for (int i = 0; i < 4; i++)
+                Assert.That(actual[i], Is.EqualTo(expected[i]).Within(tolerance), because + ": " + actual + " not " + expected);
+        }
+
+        /// <summary>The colour <c>#</c><paramref name="rgba"/>.</summary>
+        protected static Color Hex(string rgba)
+        {
+            Assert.That(ColorUtility.TryParseHtmlString("#" + rgba, out var color), Is.True, rgba);
+            return color;
+        }
+
         private static PointerEventData Pointer(bool moving) => new PointerEventData(EventSystem.current)
         {
             button = PointerEventData.InputButton.Left,
