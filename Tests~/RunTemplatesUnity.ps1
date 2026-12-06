@@ -87,7 +87,7 @@ foreach ($file in Get-ChildItem -LiteralPath "$PSScriptRoot\Templates" -File | W
 }
 Copy-Item -LiteralPath "$PSScriptRoot\Fixtures\dialogue-log-v1" -Destination $fixtures -Recurse
 Copy-Item -LiteralPath "$PSScriptRoot\Fixtures\wheel-golden.json" -Destination $fixtures
-'{"name":"StoryFlow.TemplateTests","references":["StoryFlow.Runtime","StoryFlow.Templates","Unity.TextMeshPro","UnityEngine.UI","UnityEngine.TestRunner"],"overrideReferences":true,"precompiledReferences":["nunit.framework.dll","Newtonsoft.Json.dll"],"autoReferenced":false,"defineConstraints":["UNITY_INCLUDE_TESTS"]}' | Set-Content "$tests\StoryFlow.TemplateTests.asmdef"
+'{"name":"StoryFlow.TemplateTests","references":["StoryFlow.Runtime","StoryFlow.Templates","Unity.TextMeshPro","UnityEngine.UI","UnityEngine.TestRunner","Unity.InputSystem"],"overrideReferences":true,"precompiledReferences":["nunit.framework.dll","Newtonsoft.Json.dll"],"autoReferenced":false,"defineConstraints":["UNITY_INCLUDE_TESTS"],"versionDefines":[{"name":"com.unity.inputsystem","expression":"1.0.0","define":"STORYFLOW_INPUT_SYSTEM"}]}' | Set-Content "$tests\StoryFlow.TemplateTests.asmdef"
 '{"name":"StoryFlow.TemplateTestSetup","references":["Unity.TextMeshPro"],"includePlatforms":["Editor"]}' | Set-Content "$setup\StoryFlow.TemplateTestSetup.asmdef"
 
 $setupArguments = @('-executeMethod', 'StoryFlowTemplateTestSetup.Prepare')

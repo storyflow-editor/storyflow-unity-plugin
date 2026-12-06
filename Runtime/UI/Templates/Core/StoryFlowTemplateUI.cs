@@ -226,6 +226,8 @@ namespace StoryFlow.UI.Templates
             stage = GetComponentInChildren<StoryFlowTemplateStage>(true);
             if (stage != null)
             {
+                // The raycaster reads a Graphic's CanvasRenderer, which a Stage saved without one gets here.
+                if (stage.GetComponent<CanvasRenderer>() == null) stage.gameObject.AddComponent<CanvasRenderer>();
                 var rect = stage.rectTransform;
                 rect.anchorMin = Vector2.zero;
                 rect.anchorMax = Vector2.one;

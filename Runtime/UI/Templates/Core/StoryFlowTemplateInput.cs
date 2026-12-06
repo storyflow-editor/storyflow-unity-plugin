@@ -88,6 +88,35 @@ namespace StoryFlow.UI.Templates
         }
 
         /// <summary>
+        /// How many lines one notch of the mouse wheel gives a scroll view through <paramref name="module"/>, the unit its
+        /// scrollSensitivity multiplies. The legacy input manager reports a notch as one. The Input System's UI module
+        /// gives its scrollDeltaPerTick where it has one (1.8 on); Input System 1.7 has none and divides the mouse's scroll
+        /// by its 20 pixels a line, and Windows reports a notch as 120, so a notch is 6 lines there.
+        /// </summary>
+        public static float WheelLinesPerNotch(BaseInputModule module)
+        {
+#if STORYFLOW_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+            if (module is UnityEngine.InputSystem.UI.InputSystemUIInputModule)
+            {
+                if (!perTickLooked)
+                {
+                    perTickLooked = true;
+                    perTick = typeof(UnityEngine.InputSystem.UI.InputSystemUIInputModule).GetProperty("scrollDeltaPerTick",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+                }
+                float lines = perTick != null && perTick.PropertyType == typeof(float) ? (float)perTick.GetValue(module) : 120f / 20f;
+                return lines > 0f ? lines : 1f;
+            }
+#endif
+            return 1f;
+        }
+
+#if STORYFLOW_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+        private static bool perTickLooked;
+        private static System.Reflection.PropertyInfo perTick;
+#endif
+
+        /// <summary>
         /// Whether Space, Enter or Keypad Enter went down this frame, on the keyboard or through a template's
         /// <see cref="StoryFlowTemplateUI.PressKey"/>: the input module's submit on such a frame is the key the template
         /// already answered.

@@ -5,6 +5,7 @@ using System.Text;
 using StoryFlow.Data;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace StoryFlow.UI.Templates
@@ -50,6 +51,10 @@ namespace StoryFlow.UI.Templates
         [Tooltip("The colour of a reply in the log.")]
         public Color replyColor = new Color32(0x9a, 0xa4, 0xb1, 0xff);
 
+        [Tooltip("How far a notch of the mouse wheel scrolls the log, in design units, whichever input system reads the " +
+                 "wheel. The Scroll's Scroll Sensitivity follows it.")]
+        public float wheelStep = 81f;
+
         private readonly List<string> rowTexts = new List<string>();
         private readonly StringBuilder entryText = new StringBuilder();
         private readonly StringBuilder entryBody = new StringBuilder();
@@ -70,6 +75,7 @@ namespace StoryFlow.UI.Templates
             if (scroll == null) return;
             pointerArea = scroll.GetComponent<StoryFlowTemplatePointerArea>();
             if (pointerArea == null) pointerArea = scroll.gameObject.AddComponent<StoryFlowTemplatePointerArea>();
+            MatchWheelStep();
         }
 
         protected override void ShowState(StoryFlowDialogueState state, StoryFlowTemplateShow how)
@@ -99,6 +105,7 @@ namespace StoryFlow.UI.Templates
         protected override void LateUpdate()
         {
             base.LateUpdate();
+            MatchWheelStep();
             if (!showEnd && revealRow < 0) return;
             if (scroll != null && scroll.content != null)
             {
@@ -109,6 +116,16 @@ namespace StoryFlow.UI.Templates
             }
             showEnd = false;
             revealRow = -1;
+        }
+
+        // A notch scrolls wheelStep through either input system's module: the Scroll multiplies the lines the module
+        // reports for a notch, one through the legacy input manager and six through Input System 1.7 on Windows.
+        private void MatchWheelStep()
+        {
+            if (scroll == null) return;
+            var events = EventSystem.current;
+            float sensitivity = wheelStep / StoryFlowTemplateInput.WheelLinesPerNotch(events != null ? events.currentInputModule : null);
+            if (!Mathf.Approximately(scroll.scrollSensitivity, sensitivity)) scroll.scrollSensitivity = sensitivity;
         }
 
         private static string Numbered(int index, string text) => (index + 1).ToString(CultureInfo.InvariantCulture) + ". " + text;

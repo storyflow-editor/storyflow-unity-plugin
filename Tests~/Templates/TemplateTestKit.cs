@@ -265,6 +265,46 @@ namespace StoryFlow.Tests
             => ExecuteEvents.ExecuteHierarchy(target.gameObject, new PointerEventData(EventSystem.current) { scrollDelta = new Vector2(0f, lines) },
                 ExecuteEvents.scrollHandler);
 
+        /// <summary>
+        /// The screen point at the middle of <paramref name="target"/>, a part of a Screen Space Overlay canvas, where an
+        /// input module's raycast finds it.
+        /// </summary>
+        protected static Vector2 ScreenMiddle(Component target)
+        {
+            Canvas.ForceUpdateCanvases();
+            var corners = new Vector3[4];
+            ((RectTransform)target.transform).GetWorldCorners(corners);
+            return (corners[0] + corners[2]) / 2f;
+        }
+
+        /// <summary>
+        /// A legacy input module's input, as the test sets it: the pointer's place and this frame's wheel turn in notches,
+        /// above 0 away from the player. The legacy input manager reports a notch as one.
+        /// </summary>
+        protected sealed class ScriptedInput : BaseInput
+        {
+            public Vector2 Position;
+            public Vector2 Wheel;
+            public override bool mousePresent => true;
+            public override Vector2 mousePosition => Position;
+            public override Vector2 mouseScrollDelta => Wheel;
+            public override bool GetMouseButton(int button) => false;
+            public override bool GetMouseButtonDown(int button) => false;
+            public override bool GetMouseButtonUp(int button) => false;
+            public override int touchCount => 0;
+        }
+
+        /// <summary>
+        /// Gives the test's EventSystem a StandaloneInputModule reading <see cref="ScriptedInput"/>, as the legacy input
+        /// manager drives one.
+        /// </summary>
+        protected ScriptedInput UseScriptedLegacyInput()
+        {
+            var input = Events.gameObject.AddComponent<ScriptedInput>();
+            Events.gameObject.AddComponent<StandaloneInputModule>().inputOverride = input;
+            return input;
+        }
+
         /// <summary>The input module's submit on <paramref name="target"/>, as Enter or a gamepad's button sends it.</summary>
         protected static void Submit(Component target)
             => ExecuteEvents.Execute(target.gameObject, new BaseEventData(EventSystem.current), ExecuteEvents.submitHandler);

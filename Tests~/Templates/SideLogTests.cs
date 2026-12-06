@@ -10,6 +10,11 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
+#if STORYFLOW_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.InputSystem.UI;
+#endif
 using Object = UnityEngine.Object;
 
 namespace StoryFlow.Tests
@@ -540,6 +545,61 @@ namespace StoryFlow.Tests
             Unhover(fits.scroll);
         }
 
+        // One notch of the wheel scrolls the log three of its lines, 81 du, through the legacy input manager's module: the
+        // template's own canvas, an overlay, with the module's raycast finding the Scroll under the pointer.
+        [UnityTest]
+        public IEnumerator ANotchOfTheLegacyWheelScrollsTheLog81()
+        {
+            var (_, ui) = Revisited(overlay: true);
+            yield return ChooseAgain(ui, 29);
+            var input = UseScriptedLegacyInput();
+            input.Position = ScreenMiddle(ui.scroll);
+            yield return null;
+            yield return null;
+            float end = ui.scroll.content.anchoredPosition.y;
+            input.Wheel = new Vector2(0f, 1f);
+            yield return null;
+            input.Wheel = Vector2.zero;
+            yield return null;
+            Assert.That(end - ui.scroll.content.anchoredPosition.y, Is.EqualTo(81f).Within(0.01f), "one notch up scrolls the log 81 du");
+        }
+
+#if STORYFLOW_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+        // The same notch through the Input System's UI module: a test mouse queues one Windows notch, 120, which Input
+        // System 1.7's module hands on as 6 lines. The log still scrolls 81 du.
+        [UnityTest]
+        public IEnumerator ANotchOfTheInputSystemWheelScrollsTheLog81()
+        {
+            var (_, ui) = Revisited(overlay: true);
+            yield return ChooseAgain(ui, 29);
+            var settings = InputSystem.settings;
+            var background = settings.backgroundBehavior;
+            var editorInput = settings.editorInputBehaviorInPlayMode;
+            settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+            var mouse = InputSystem.AddDevice<Mouse>();
+            try
+            {
+                Events.gameObject.AddComponent<InputSystemUIInputModule>().AssignDefaultActions();
+                var at = ScreenMiddle(ui.scroll);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = at });
+                yield return null;
+                yield return null;
+                float end = ui.scroll.content.anchoredPosition.y;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = at, scroll = new Vector2(0f, 120f) });
+                yield return null;
+                yield return null;
+                Assert.That(end - ui.scroll.content.anchoredPosition.y, Is.EqualTo(81f).Within(0.01f), "one notch up scrolls the log 81 du");
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(mouse);
+                settings.backgroundBehavior = background;
+                settings.editorInputBehaviorInPlayMode = editorInput;
+            }
+        }
+#endif
+
         // ---------------------------------------------------------------------------------------------------------
         // Other stages, Linear and lifetime
         // ---------------------------------------------------------------------------------------------------------
@@ -612,12 +672,12 @@ namespace StoryFlow.Tests
         }
 
         // A Side Log the style made for a component on the revisit story, whose line A offers Again and On, started and
-        // staged at 1920 du.
-        private (StoryFlowComponent component, StoryFlowSideLogUI ui) Revisited()
+        // staged at 1920 du, or left on its own overlay canvas.
+        private (StoryFlowComponent component, StoryFlowSideLogUI ui) Revisited(bool overlay = false)
         {
             var component = Start(Import("revisit"), BuiltInUIStyle.SideLog);
             var ui = (StoryFlowSideLogUI)component.DialogueUI;
-            Stage(ui, 1920f);
+            if (!overlay) Stage(ui, 1920f);
             return (component, ui);
         }
 

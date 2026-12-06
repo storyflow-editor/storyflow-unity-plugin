@@ -2280,6 +2280,7 @@ GameObject:
   m_Component:
   - component: {fileID: 2901126291754328970}
   - component: {fileID: 2116985103824555291}
+  - component: {fileID: 2077775959102247579}
   m_Layer: 0
   m_Name: Stage
   m_TagString: Untagged
@@ -2325,6 +2326,14 @@ MonoBehaviour:
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
+--- !u!222 &2077775959102247579
+CanvasRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7108214784470212070}
+  m_CullTransparentMesh: 1
 --- !u!1 &7378022189568967016
 GameObject:
   m_ObjectHideFlags: 0
