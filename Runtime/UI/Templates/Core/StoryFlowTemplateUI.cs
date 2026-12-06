@@ -118,6 +118,7 @@ namespace StoryFlow.UI.Templates
         private bool showing;
         private bool restoring;
         private bool selectionPending;
+        private bool selectionToTake;
         private bool logDirty;
         private bool rowsReported;
         // The options of the line on screen wait for its reveal.
@@ -222,7 +223,8 @@ namespace StoryFlow.UI.Templates
                     return true;
                 default:
                     int index = key - StoryFlowTemplateKey.Digit1;
-                    if (shown == null || index < 0 || index >= ButtonOptions(shown).Count) return false;
+                    var rows = OptionControls;
+                    if (shown == null || index < 0 || index >= ButtonOptions(shown).Count || rows == null || index >= rows.Count) return false;
                     Choose(index);
                     return true;
             }
@@ -272,8 +274,10 @@ namespace StoryFlow.UI.Templates
         {
             AdvanceFades();
             if (!Active || StoryFlowTemplateInput.CommandModifierHeld()) return;
-            for (var key = StoryFlowTemplateKey.Digit1; key <= StoryFlowTemplateKey.Escape; key++)
-                if (StoryFlowTemplateInput.KeyDown(key)) PressKey(key);
+            // A game's text field with the focus keeps the keys the player types into it.
+            if (!StoryFlowTemplateInput.TextFieldFocused())
+                for (var key = StoryFlowTemplateKey.Digit1; key <= StoryFlowTemplateKey.Escape; key++)
+                    if (StoryFlowTemplateInput.KeyDown(key)) PressKey(key);
             float delta = StoryFlowTemplateInput.ScrollDelta();
             if (delta != 0f) Scroll(delta);
         }
@@ -318,6 +322,7 @@ namespace StoryFlow.UI.Templates
             shown = null;
             shownSerial = null;
             Highlight(-1, StoryFlowHighlightSource.Keys);
+            TakeSelection();
             if (frame == null) return;
             frame.interactable = true;
             frame.blocksRaycasts = true;
@@ -356,6 +361,7 @@ namespace StoryFlow.UI.Templates
             // A handler that ran before this one may have started the next dialogue already.
             if (!Acts || IsDialogueActive()) return;
             Highlight(-1, StoryFlowHighlightSource.Keys);
+            SelectHighlight();
             EndAnimations();
             ReleaseOptions();
             Hide();
@@ -444,6 +450,25 @@ namespace StoryFlow.UI.Templates
         {
             if (Revealing) CompleteReveal();
             else if (CanAdvanceNow()) AdvanceDialogue();
+        }
+
+        // The input module's navigation on the Stage, which holds the selection while no option is highlighted: up
+        // highlights the last option and down the first, as the Up and Down keys do, and those keys the template has
+        // answered itself.
+        internal void NavigateFromStage(MoveDirection direction)
+        {
+            if (!Active || !OptionsAcceptInput || StoryFlowTemplateInput.MoveKeyDown()) return;
+            if (direction == MoveDirection.Up) MoveHighlight(-1);
+            else if (direction == MoveDirection.Down) MoveHighlight(1);
+        }
+
+        // The input module's submit on the Stage: it chooses the highlighted option, else goes on from the line. Space
+        // and Enter the template has answered itself.
+        internal void SubmitFromStage()
+        {
+            if (!Active || StoryFlowTemplateInput.SubmitKeyDown()) return;
+            if (highlight >= 0 && OptionsAcceptInput) Choose(highlight);
+            else Advance();
         }
 
         /// <summary>
@@ -749,14 +774,25 @@ namespace StoryFlow.UI.Templates
 
         private bool IsOwn(GameObject selected) => selected != null && selected.transform.IsChildOf(transform);
 
-        // Selects the highlighted option, or nothing in place of an option of this template.
+        // What the selection should be with <paramref name="current"/> selected: the highlighted option; else a selection
+        // the game made during the dialogue, which stays; else the Stage while the dialogue runs, so that the input
+        // module's navigation and submit reach the template; else nothing of this template's.
+        private GameObject Wanted(GameObject current)
+        {
+            var row = HighlightedRow();
+            if (row != null) return row;
+            if (current != null && !IsOwn(current)) return current;
+            return Active && stage != null && stage.isActiveAndEnabled ? stage.gameObject : null;
+        }
+
+        // Selects the highlighted option, or the Stage or nothing in place of an option of this template.
         private void SelectHighlight()
         {
             var events = EventSystem.current;
             if (events == null) return;
-            var target = HighlightedRow();
             var current = events.currentSelectedGameObject;
-            if (current == target || (target == null && !IsOwn(current))) return;
+            var target = Wanted(current);
+            if (current == target) return;
             // The EventSystem refuses a selection made while it selects: the end of the frame makes it.
             if (events.alreadySelecting)
             {
@@ -767,14 +803,20 @@ namespace StoryFlow.UI.Templates
         }
 
         // At the end of the frame: an option that took the selection takes the highlight, or gives the selection back to
-        // the highlighted option while the options don't take input; a selection elsewhere takes the highlight away.
+        // the highlighted option while the options don't take input; a selection elsewhere takes the highlight away; and
+        // with nothing highlighted and nothing of the game's selected, the Stage takes the selection.
         private void ReconcileSelection()
         {
             var events = EventSystem.current;
             if (events == null || events.alreadySelecting) return;
+            if (selectionToTake)
+            {
+                selectionToTake = false;
+                if (Active) TakeSelection();
+            }
             var expected = HighlightedRow();
             var current = events.currentSelectedGameObject;
-            if (current == expected)
+            if (expected != null && current == expected)
             {
                 selectionPending = false;
                 return;
@@ -783,6 +825,7 @@ namespace StoryFlow.UI.Templates
             if (index >= 0 && OptionsAcceptInput) Highlight(index, StoryFlowHighlightSource.Keys);
             else if (index >= 0 || selectionPending) SelectHighlight();
             else if (expected != null) Highlight(-1, highlightSource);
+            else if (current != Wanted(current)) SelectHighlight();
             selectionPending = false;
         }
 
@@ -812,6 +855,25 @@ namespace StoryFlow.UI.Templates
             }
             selectionBefore = current;
             givesSelectionBack = current != null;
+        }
+
+        // At a dialogue's start a selection outside the template, the game's or that of a template whose dialogue ended,
+        // goes: the template remembered it to give back at the end, and the Stage takes the selection.
+        private void TakeSelection()
+        {
+            var events = EventSystem.current;
+            var current = events != null ? events.currentSelectedGameObject : null;
+            if (current == null || IsOwn(current)) return;
+            var owner = current.GetComponentInParent<StoryFlowTemplateUI>();
+            if (owner != null && owner.Active) return;
+            if (events.alreadySelecting)
+            {
+                selectionPending = true;
+                selectionToTake = true;
+                return;
+            }
+            events.SetSelectedGameObject(null);
+            SelectHighlight();
         }
 
         private void GiveSelectionBack()

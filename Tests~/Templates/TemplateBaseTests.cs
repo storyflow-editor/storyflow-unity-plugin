@@ -154,7 +154,7 @@ namespace StoryFlow.Tests
             Assert.That(template.PressKey(StoryFlowTemplateKey.Down), Is.False);
             Assert.That(NodeOf(component), Is.EqualTo(Options3), "keys do nothing while the options fade in");
             Assert.That(template.Highlights, Is.Empty);
-            Assert.That(Events.currentSelectedGameObject, Is.Null);
+            Assert.That(Events.currentSelectedGameObject, Is.EqualTo(StageOf(template)), "with no option highlighted the Stage holds the selection");
             yield return WaitSettled(template);
             Assert.That(template.PressKey(StoryFlowTemplateKey.Enter), Is.False);
             Assert.That(NodeOf(component), Is.EqualTo(Options3), "Enter with no highlight does nothing");
@@ -645,6 +645,49 @@ namespace StoryFlow.Tests
         }
 
         // ---------------------------------------------------------------------------------------------------------
+        // The input module's navigation and submit, as a gamepad drives them
+        // ---------------------------------------------------------------------------------------------------------
+
+        // Through a StandaloneInputModule on scripted axes and buttons, as the legacy input manager reports a gamepad.
+        [UnityTest]
+        public IEnumerator TheInputModulesNavigationAndSubmitReachTheTemplateWithNothingHighlighted()
+        {
+            var input = UseScriptedLegacyInput();
+            var template = Build();
+            var component = Start(Import("parity"), BuiltInUIStyle.None, template);
+            yield return WaitSettled(template);
+            var stage = StageOf(template);
+            Assert.That(Events.currentSelectedGameObject, Is.EqualTo(stage), "with no option highlighted the Stage holds the selection");
+            template.revealing = true;
+            yield return Tap(input, "Submit");
+            Assert.That(template.Completed, Is.EqualTo(1), "submit completes a line's reveal");
+            Assert.That(NodeOf(component), Is.EqualTo(Narration), "and goes no further");
+            yield return Tap(input, "Submit");
+            Assert.That(NodeOf(component), Is.EqualTo(Speaker), "submit goes on from a line that can");
+            template.PressKey(StoryFlowTemplateKey.Space);
+            Submit(StageOf(template).transform);
+            Assert.That(NodeOf(component), Is.EqualTo(Options3), "the input module's submit on the frame of a Space is the Space the template answered");
+            yield return Tap(input, "Submit");
+            Assert.That(NodeOf(component), Is.EqualTo(Options3), "submit with no highlight chooses nothing");
+            yield return WaitSettled(template);
+            yield return Push(input, Vector2.up);
+            AssertHighlight(template, 2, "up from nothing highlights the last option");
+            Events.SetSelectedGameObject(null);
+            yield return null;
+            AssertHighlight(template, -1, "a selection taken away takes the highlight");
+            Assert.That(Events.currentSelectedGameObject, Is.EqualTo(stage), "and the Stage holds the selection again");
+            yield return Push(input, Vector2.down);
+            AssertHighlight(template, 0, "down from nothing highlights the first option");
+            yield return Push(input, Vector2.down);
+            AssertHighlight(template, 1, "down again the second");
+            yield return Tap(input, "Submit");
+            Assert.That(NodeOf(component), Is.EqualTo(Options6), "submit chooses the highlighted option");
+            yield return WaitSettled(template);
+            template.PressKey(StoryFlowTemplateKey.Escape);
+            Assert.That(Events.currentSelectedGameObject, Is.Null, "the ended dialogue's Stage gives the selection up");
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
         // The selection handed back to the game
         // ---------------------------------------------------------------------------------------------------------
 
@@ -658,7 +701,8 @@ namespace StoryFlow.Tests
             var template = Build();
             var component = Start(project, BuiltInUIStyle.None, template);
             yield return WaitSettled(template);
-            Assert.That(Events.currentSelectedGameObject, Is.EqualTo(game), "the dialogue starts with the selection where the game put it");
+            Assert.That(Events.currentSelectedGameObject, Is.EqualTo(StageOf(template)),
+                "the dialogue starts with the game's selection cleared, the Stage holding the selection");
             yield return ToOptions(template);
             template.PressKey(StoryFlowTemplateKey.Down);
             AssertHighlight(template, 0, "the highlight takes the selection");
@@ -811,7 +855,7 @@ namespace StoryFlow.Tests
             template.Scroll(-1f);
             Assert.That(NodeOf(component), Is.EqualTo(Options3), "1, Down and the mouse wheel do nothing while the Stage fades in");
             Assert.That(template.Highlights, Is.Empty);
-            Assert.That(Events.currentSelectedGameObject, Is.Null);
+            Assert.That(Events.currentSelectedGameObject, Is.EqualTo(StageOf(template)), "with no option highlighted the Stage holds the selection");
             var rows = template.Rows;
             Hover(rows[1]);
             AssertHighlight(template, 1, "hover highlights an option while the Stage fades in");
@@ -1085,8 +1129,10 @@ namespace StoryFlow.Tests
         {
             int last = template.Highlights.Count > 0 ? template.Highlights[template.Highlights.Count - 1] : -1;
             Assert.That(last, Is.EqualTo(index), because);
-            var expected = index >= 0 ? template.Rows[index].gameObject : null;
-            Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(expected), because + ": the selection");
+            // With no option highlighted the Stage holds the selection during a dialogue and nothing does after it.
+            var selected = EventSystem.current.currentSelectedGameObject;
+            if (index >= 0) Assert.That(selected, Is.EqualTo(template.Rows[index].gameObject), because + ": the selection");
+            else Assert.That(selected, Is.Null.Or.EqualTo(StageOf(template)), because + ": the selection");
         }
 
         private static void AssertLook(StoryFlowTemplateOptionButton button, StoryFlowButtonLook look, Color fill, Color text, string because)

@@ -578,7 +578,7 @@ namespace StoryFlow.Tests
             Assert.That(ui.PressKey(StoryFlowTemplateKey.Space), Is.True);
             yield return WaitSettled(ui);
             Assert.That(NodeOf(component), Is.EqualTo(Options3));
-            Assert.That(Events.currentSelectedGameObject, Is.Null, "the pointer over the Line highlights nothing");
+            Assert.That(Events.currentSelectedGameObject, Is.EqualTo(StageOf(ui)), "the pointer over the Line highlights nothing, the Stage holding the selection");
             input.Position = ScreenMiddle(Find(ui, "Option2"));
             yield return null;
             yield return null;

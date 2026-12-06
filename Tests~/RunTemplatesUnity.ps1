@@ -114,5 +114,8 @@ foreach ($case in $xml.SelectNodes('//test-case')) {
 }
 $run = $xml.'test-run'
 Write-Output "Unity template tests: $($run.passed)/$($run.total) passed"
-if ([int]$run.failed -gt 0 -or [int]$run.total -eq 0) { throw "Unity template tests failed. See $results" }
+# Every test passes: a skipped or inconclusive one fails the run as a failed one does, and so does Unity's own exit code.
+if ([int]$run.total -eq 0 -or [int]$run.passed -ne [int]$run.total -or $exitCode -ne 0) {
+    throw "Unity template tests failed ($($run.passed) of $($run.total) passed, Unity exited $exitCode). See $results"
+}
 Write-Output "Evidence: $Workspace"

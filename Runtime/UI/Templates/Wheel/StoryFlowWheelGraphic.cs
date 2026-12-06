@@ -182,13 +182,15 @@ namespace StoryFlow.UI.Templates
             else PointAt(StoryFlowWheelLayout.SlotAngle(slots[index]));
         }
 
-        /// <summary>Converts the four fills for a Linear project, over <paramref name="backdrop"/>.</summary>
+        /// <summary>Converts the four fills and the hub's two edges for a Linear project, over <paramref name="backdrop"/>.</summary>
         internal void MatchLinearFills(Color backdrop)
         {
             normalFill = StoryFlowTemplateColor.LinearMatch(normalFill, backdrop);
             hoverFill = StoryFlowTemplateColor.LinearMatch(hoverFill, backdrop);
             pressedFill = StoryFlowTemplateColor.LinearMatch(pressedFill, backdrop);
             disabledFill = StoryFlowTemplateColor.LinearMatch(disabledFill, backdrop);
+            hubFar = StoryFlowTemplateColor.LinearMatch(hubFar, backdrop);
+            hubNear = StoryFlowTemplateColor.LinearMatch(hubNear, backdrop);
             SetVerticesDirty();
         }
 

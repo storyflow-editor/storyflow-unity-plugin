@@ -161,6 +161,20 @@ namespace StoryFlow.UI.Templates
         }
 
         /// <summary>
+        /// Whether the selection is a TextMesh Pro or uGUI text field with the focus: the keys typed into it are its own.
+        /// </summary>
+        internal static bool TextFieldFocused()
+        {
+            var events = EventSystem.current;
+            var selected = events != null ? events.currentSelectedGameObject : null;
+            if (selected == null) return false;
+            var textMeshPro = selected.GetComponent<TMPro.TMP_InputField>();
+            if (textMeshPro != null && textMeshPro.isFocused) return true;
+            var field = selected.GetComponent<UnityEngine.UI.InputField>();
+            return field != null && field.isFocused;
+        }
+
+        /// <summary>
         /// Makes an EventSystem when the scene has no active one, so the options take clicks: with the Input System's UI
         /// module in a project that has only the Input System, else with the StandaloneInputModule.
         /// </summary>

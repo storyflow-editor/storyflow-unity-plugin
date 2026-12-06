@@ -435,7 +435,7 @@ namespace StoryFlow.Tests
             AssertMeshInside(ui.wheel, "with the pointer out at left-top");
         }
 
-        // A Linear project converts the Wheel's translucent fills once, over black (U17).
+        // A Linear project converts the Wheel's translucent fills and its hub once, over black (U17).
         [Test]
         public void ALinearProjectConvertsTheWheelsFills()
         {
@@ -446,6 +446,8 @@ namespace StoryFlow.Tests
                 AssertColor(ui.wheel.normalFill, StoryFlowTemplateColor.LinearMatch(Hex("8291a28c"), Color.black), 0.5f / 255f, "normal fill");
                 AssertColor(ui.wheel.hoverFill, StoryFlowTemplateColor.LinearMatch(Hex("ff8a1fd9"), Color.black), 0.5f / 255f, "hover fill");
                 AssertColor(ui.wheel.disabledFill, StoryFlowTemplateColor.LinearMatch(Hex("8291a233"), Color.black), 0.5f / 255f, "disabled fill");
+                AssertColor(ui.wheel.hubFar, StoryFlowTemplateColor.LinearMatch(Hex("07090cc7"), Color.black), 0.5f / 255f, "hub's far edge");
+                AssertColor(ui.wheel.hubNear, StoryFlowTemplateColor.LinearMatch(Hex("8291a242"), Color.black), 0.5f / 255f, "hub's near edge");
                 Assert.That(ui.wheel.normalFill, Is.Not.EqualTo(Hex("8291a28c")), "converted");
             }
             finally

@@ -176,6 +176,8 @@ namespace StoryFlow.Tests
         /// <summary>Every object of type <typeparamref name="T"/> in the loaded scenes.</summary>
         protected static T[] All<T>() where T : Object
         {
+            // Unity 6.6 marks the FindObjectsSortMode overload obsolete. The guard starts at 6.6, not lower, because 6.6
+            // is the only Unity 6 these tests have run on: an earlier 6000 release may lack the parameterless overload.
 #if UNITY_6000_6_OR_NEWER
             return Object.FindObjectsByType<T>();
 #elif UNITY_2023_1_OR_NEWER
@@ -294,6 +296,40 @@ namespace StoryFlow.Tests
             public override bool GetMouseButtonDown(int button) => false;
             public override bool GetMouseButtonUp(int button) => false;
             public override int touchCount => 0;
+
+            /// <summary>The Horizontal and Vertical axes, as a gamepad's stick or D-pad drives them.</summary>
+            public Vector2 Axis;
+
+            /// <summary>The buttons, Submit or Cancel among them, that went down this frame.</summary>
+            public readonly HashSet<string> Down = new HashSet<string>();
+
+            public override bool GetButtonDown(string buttonName) => Down.Contains(buttonName);
+            public override float GetAxisRaw(string axisName) => axisName == "Horizontal" ? Axis.x : axisName == "Vertical" ? Axis.y : 0f;
+        }
+
+        /// <summary>
+        /// <paramref name="input"/>'s <paramref name="button"/> down for one frame and up again, as the legacy input
+        /// manager reports a gamepad's button.
+        /// </summary>
+        protected static IEnumerator Tap(ScriptedInput input, string button)
+        {
+            input.Down.Add(button);
+            yield return null;
+            input.Down.Remove(button);
+            yield return null;
+        }
+
+        /// <summary>
+        /// <paramref name="input"/>'s axes pushed to <paramref name="axis"/> for one frame and let go, then long enough
+        /// that the StandaloneInputModule takes the next push as a new move rather than a repeat.
+        /// </summary>
+        protected static IEnumerator Push(ScriptedInput input, Vector2 axis)
+        {
+            input.Axis = axis;
+            yield return null;
+            input.Axis = Vector2.zero;
+            float until = Time.unscaledTime + 0.15f;
+            while (Time.unscaledTime < until) yield return null;
         }
 
         /// <summary>
@@ -306,6 +342,10 @@ namespace StoryFlow.Tests
             Events.gameObject.AddComponent<StandaloneInputModule>().inputOverride = input;
             return input;
         }
+
+        /// <summary>The Stage of <paramref name="template"/>, which holds the selection while no option is highlighted.</summary>
+        protected static GameObject StageOf(StoryFlowTemplateUI template)
+            => template.GetComponentInChildren<StoryFlowTemplateStage>(true).gameObject;
 
         /// <summary>The input module's submit on <paramref name="target"/>, as Enter or a gamepad's button sends it.</summary>
         protected static void Submit(Component target)
