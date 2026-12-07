@@ -28,7 +28,8 @@ namespace StoryFlow.UI.Templates
         /// and the shadow centre on the hub's centre; the outer edge, its rim, the leaders' starts, the labels' heights
         /// and the light on the ring's. GAP_DEG is the gap between neighbouring sections, ARC_POINTS the points along
         /// each of a section's two arcs and RIM the width of the lines along the ring's two edges. WIDTH by HEIGHT is
-        /// the templates' wheel in the 1080 design frame.
+        /// the templates' wheel in the 1080 design frame. BACK and EDGE keep the wheel readable over a light scene and
+        /// leave it as it is over a dark one.
         /// </summary>
         public static class WHEEL
         {
@@ -79,6 +80,25 @@ namespace StoryFlow.UI.Templates
                 public const double DARK = 0.45;
                 public const double DARK_TO = 1.16;
             }
+
+            /// <summary>
+            /// The back under the whole ring and its hub (<see cref="BackRect"/>): black at ALPHA inside the outer edge's
+            /// ellipse.
+            /// </summary>
+            public static class BACK
+            {
+                public const double ALPHA = 0.55;
+            }
+
+            /// <summary>
+            /// The dark edge, a line black at ALPHA and WIDTH wide: round the back, just outside the ring's outer edge,
+            /// and along both sides of each leader line and past its end (<see cref="WheelPart.Edge"/>).
+            /// </summary>
+            public static class EDGE
+            {
+                public const double WIDTH = 1.5;
+                public const double ALPHA = 0.8;
+            }
         }
 
         /// <summary>
@@ -117,6 +137,12 @@ namespace StoryFlow.UI.Templates
             ["top"] = (255, 285), ["bottom"] = (75, 105),
         };
 
+        /// <summary>The back's fill: black at BACK.ALPHA.</summary>
+        public static readonly Color BackColor = new Color(0f, 0f, 0f, (float)WHEEL.BACK.ALPHA);
+
+        /// <summary>The dark edge's colour, the back's line and each leader's edge: black at EDGE.ALPHA.</summary>
+        public static readonly Color EdgeColor = new Color(0f, 0f, 0f, (float)WHEEL.EDGE.ALPHA);
+
         private static readonly Color HubColor =
             new Color32(HexByte(WHEEL.HUB.COLOR, 1), HexByte(WHEEL.HUB.COLOR, 3), HexByte(WHEEL.HUB.COLOR, 5), 255);
 
@@ -134,8 +160,8 @@ namespace StoryFlow.UI.Templates
         /// <summary>
         /// The wheel in a widget of <paramref name="width"/> by <paramref name="height"/>, its labels
         /// <paramref name="gap"/> after their leader lines: the ring's centre (Cx, Cy), the raised hub's centre's y (Hy)
-        /// and the two radii, each slot's segment with its label and leader line by slot name, and the top and bottom
-        /// stretches.
+        /// and the two radii, each slot's segment with its label, its leader line and that line's dark edge by slot name,
+        /// and the top and bottom stretches.
         /// </summary>
         public static WheelGeometry Compute(float width, float height, float gap)
         {
@@ -164,7 +190,10 @@ namespace StoryFlow.UI.Templates
                 var label = side == 1
                     ? new WheelLabel((float)Px3(edge), (float)labelY, (float)Px3(Math.Max(0, w - edge)), "left")
                     : new WheelLabel(0, (float)labelY, (float)Px3(Math.Max(0, edge)), "right");
-                slots[slot] = new WheelPart(section.Box, section.Points, label, Leader(start, bend, end, side));
+                var leader = Leader(start, bend, end, side, WHEEL.LEADER.WIDTH / 2);
+                // The edge: the same line EDGE.WIDTH wider on each side and EDGE.WIDTH longer at its end.
+                var edgeShape = Leader(start, bend, (end.X + side * WHEEL.EDGE.WIDTH, end.Y), side, WHEEL.LEADER.WIDTH / 2 + WHEEL.EDGE.WIDTH);
+                slots[slot] = new WheelPart(section.Box, section.Points, label, leader, edgeShape);
             }
             var stretches = new Dictionary<string, WheelShape>
             {
@@ -216,6 +245,18 @@ namespace StoryFlow.UI.Templates
         {
             double r = g.Inner;
             return Box(Px3(g.Cx - r), Px3(g.Hy - WHEEL.TILT * r), Px3(2 * r), Px3(2 * WHEEL.TILT * r));
+        }
+
+        /// <summary>
+        /// The back on <paramref name="g"/>, under everything else of the wheel: the box of the outer edge's ellipse about
+        /// the ring's centre (Cx, Cy), squashed to TILT and grown by EDGE.WIDTH on every side. It is the border box of an
+        /// EDGE.WIDTH wide line drawn inward, as the runtime draws it, so the line lies just outside the ring, and the
+        /// fill stops at the line (<see cref="BackLine"/>).
+        /// </summary>
+        public static Rect BackRect(WheelGeometry g)
+        {
+            double w = WHEEL.EDGE.WIDTH, r = g.Outer;
+            return Box(Px3(g.Cx - r - w), Px3(g.Cy - WHEEL.TILT * r - w), Px3(2 * (r + w)), Px3(2 * (WHEEL.TILT * r + w)));
         }
 
         /// <summary>
@@ -303,8 +344,8 @@ namespace StoryFlow.UI.Templates
         }
 
         /// <summary>
-        /// <paramref name="shape"/>'s outline on the widget, a slot's segment, a stretch or a leader line: its points moved
-        /// to its box's place, as the runtime places the shape at its box and clips it to its outline.
+        /// <paramref name="shape"/>'s outline on the widget, a slot's segment, a stretch, a leader line or its edge: its
+        /// points moved to its box's place, as the runtime places the shape at its box and clips it to its outline.
         /// </summary>
         public static Vector2[] Placed(WheelShape shape) => shape.Points.Select(p => p + shape.Box.position).ToArray();
 
@@ -324,6 +365,17 @@ namespace StoryFlow.UI.Templates
             var box = RimRect(g, edge);
             var outer = box.size / 2f;
             return (box.center, outer, outer - Vector2.one * (float)WHEEL.RIM);
+        }
+
+        /// <summary>
+        /// The back's line on <paramref name="g"/>: the ring between the ellipse of <see cref="BackRect"/> and one
+        /// EDGE.WIDTH inside it, both about Centre. The back's fill is the inner ellipse.
+        /// </summary>
+        public static (Vector2 Centre, Vector2 Outer, Vector2 Inner) BackLine(WheelGeometry g)
+        {
+            var box = BackRect(g);
+            var outer = box.size / 2f;
+            return (box.center, outer, outer - Vector2.one * (float)WHEEL.EDGE.WIDTH);
         }
 
         /// <summary>
@@ -421,11 +473,10 @@ namespace StoryFlow.UI.Templates
         }
 
         // A leader line on the side (1 right, -1 left) from s to its bend b and on to its end e: the outline of a line
-        // LEADER.WIDTH wide, half that, h, along each step's normal n at its ends, and mitred at the bend by
-        // h (n1 + n2) / (1 + n1 . n2). A leader never turns back on itself, so that never divides by 0.
-        private static WheelShape Leader((double X, double Y) s, (double X, double Y) b, (double X, double Y) e, int side)
+        // 2 h wide, h along each step's normal n at its ends, and mitred at the bend by h (n1 + n2) / (1 + n1 . n2). A
+        // leader never turns back on itself, so that never divides by 0.
+        private static WheelShape Leader((double X, double Y) s, (double X, double Y) b, (double X, double Y) e, int side, double h)
         {
-            var h = WHEEL.LEADER.WIDTH / 2;
             var d1 = Direction(s, b, side);
             var d2 = Direction(b, e, side);
             var n1 = (X: -d1.Y, Y: d1.X);
@@ -462,19 +513,26 @@ namespace StoryFlow.UI.Templates
 
         /// <summary>
         /// A slot's segment, along the outer arc about the ring's centre and back along the inner one about the hub's,
-        /// with its label and the leader line from the segment to the label.
+        /// with its label, the leader line from the segment to the label and that line's dark edge.
         /// </summary>
         public sealed class WheelPart : WheelShape
         {
-            public WheelPart(Rect box, Vector2[] points, WheelLabel label, WheelShape leader) : base(box, points)
+            public WheelPart(Rect box, Vector2[] points, WheelLabel label, WheelShape leader, WheelShape edge) : base(box, points)
             {
                 Label = label;
                 Leader = leader;
+                Edge = edge;
             }
 
             public WheelLabel Label { get; }
 
             public WheelShape Leader { get; }
+
+            /// <summary>
+            /// The leader's dark edge, drawn under it: the same line EDGE.WIDTH wider on each side and EDGE.WIDTH longer
+            /// at its end, from the same start and bend.
+            /// </summary>
+            public WheelShape Edge { get; }
         }
 
         /// <summary>

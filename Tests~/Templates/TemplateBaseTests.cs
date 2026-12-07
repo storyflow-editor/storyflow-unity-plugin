@@ -1049,6 +1049,37 @@ namespace StoryFlow.Tests
             Assert.That(StoryFlowTemplateColor.LinearMatch(Hex("33669900"), Color.black), Is.EqualTo(Hex("33669900")));
         }
 
+        // The Dialogue Wheel's back at 0.55 and its dark edge at 0.8.
+        [TestCase(0.55f, 0.8294f)]
+        [TestCase(0.8f, 0.9669f)]
+        public void LinearShadeKeepsBlackBlackAndDarkensWhiteAsAnSrgbBlendDoes(float alpha, float expected)
+        {
+            var shade = StoryFlowTemplateColor.LinearShade(new Color(0f, 0f, 0f, alpha));
+            Assert.That(shade.a, Is.EqualTo(expected).Within(0.0005f));
+            Assert.That(1f - shade.a, Is.EqualTo(ToLinear(1f - alpha)).Within(0.00001f), "white lets through what an sRGB blend lets through");
+            Assert.That(new[] { shade.r, shade.g, shade.b }, Is.All.EqualTo(0f), "black stays black");
+        }
+
+        // Over black a Linear blend of the shade adds what an sRGB blend of the authored colour adds.
+        [Test]
+        public void LinearShadeAddsOverBlackWhatAnSrgbBlendAdds()
+        {
+            var authored = Hex("ff8a1f80");
+            var shade = StoryFlowTemplateColor.LinearShade(authored);
+            Assert.That(1f - shade.a, Is.EqualTo(ToLinear(1f - authored.a)).Within(0.00001f));
+            for (int i = 0; i < 3; i++)
+                Assert.That(shade.a * ToLinear(shade[i]), Is.EqualTo(ToLinear(authored.a * authored[i])).Within(0.0001f), "channel " + i);
+        }
+
+        [Test]
+        public void LinearShadeLeavesOpaqueAndClearColoursAlone()
+        {
+            Assert.That(StoryFlowTemplateColor.LinearShade(Hex("336699ff")), Is.EqualTo(Hex("336699ff")));
+            Assert.That(StoryFlowTemplateColor.LinearShade(Hex("33669900")), Is.EqualTo(Hex("33669900")));
+        }
+
+        private static float ToLinear(float c) => c <= 0.04045f ? c / 12.92f : Mathf.Pow((c + 0.055f) / 1.055f, 2.4f);
+
         [Test]
         public void MatchingLinearFillsConvertsEachTranslucentFillOverItsBackdrop()
         {

@@ -35,7 +35,7 @@ namespace StoryFlow.Tests
         public void TheGoldenHoldsOnlyWhatThisTestCompares()
         {
             Assert.That(Golden.Value.Properties().Select(p => p.Name), Is.EquivalentTo(new[]
-                { "source", "WHEEL", "WHEEL_POINTER", "slots", "angles", "turns", "leaderColors", "hubFills", "cases" }));
+                { "source", "WHEEL", "WHEEL_POINTER", "slots", "angles", "turns", "leaderColors", "hubFills", "dark", "cases" }));
             Assert.That((string)Golden.Value["source"], Is.EqualTo("src/renderer/runtime/runtime-layout.js"));
             Assert.That(Golden.Value["cases"], Is.Not.Empty);
         }
@@ -119,6 +119,40 @@ namespace StoryFlow.Tests
         }
 
         [Test]
+        public void DarkColoursAreTheGoldens()
+        {
+            var check = new GoldenCheck();
+            var dark = (JObject)Golden.Value["dark"];
+            check.Keys("dark", dark, "back", "backEdge", "leaderEdge");
+            check.SameColor("BackColor", Layout.BackColor, Rgba(dark["back"]));
+            check.SameColor("EdgeColor (the back's line)", Layout.EdgeColor, Rgba(dark["backEdge"]));
+            check.SameColor("EdgeColor (a leader's edge)", Layout.EdgeColor, Rgba(dark["leaderEdge"]));
+            check.Pass();
+        }
+
+        // A wheel in a game's own prefab keeps its field defaults: they must be the golden's dark, so it gets the look
+        // with no resave.
+        [Test]
+        public void TheWheelsDarkFieldsDefaultToTheGoldens()
+        {
+            var host = new GameObject("Wheel", typeof(RectTransform));
+            try
+            {
+                var wheel = host.AddComponent<StoryFlow.UI.Templates.StoryFlowWheelGraphic>();
+                var dark = (JObject)Golden.Value["dark"];
+                var check = new GoldenCheck();
+                check.SameColor("backFill", wheel.backFill, Rgba(dark["back"]));
+                check.SameColor("edgeColor (the back's line)", wheel.edgeColor, Rgba(dark["backEdge"]));
+                check.SameColor("edgeColor (a leader's edge)", wheel.edgeColor, Rgba(dark["leaderEdge"]));
+                check.Pass();
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
         public void EveryCaseIsTheGoldens()
         {
             var check = new GoldenCheck();
@@ -188,6 +222,7 @@ namespace StoryFlow.Tests
                     ["slots"] = new JObject(g.Slots.Select(s => new JProperty(s.Key, PartJson(s.Value)))),
                     ["stretches"] = new JObject(g.Stretches.Select(s => new JProperty(s.Key, ShapeJson(s.Value)))),
                 },
+                ["back"] = new JObject { ["box"] = RectJson(Layout.BackRect(g)), ["edge"] = Layout.WHEEL.EDGE.WIDTH },
                 ["hub"] = RectJson(Layout.HubRect(g)),
                 ["rims"] = new JObject
                 {
@@ -216,6 +251,7 @@ namespace StoryFlow.Tests
                 ["align"] = part.Label.Align,
             };
             json["leader"] = ShapeJson(part.Leader);
+            json["edge"] = ShapeJson(part.Edge);
             return json;
         }
 

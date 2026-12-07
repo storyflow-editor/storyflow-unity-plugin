@@ -17,10 +17,13 @@ namespace StoryFlow.UI.Templates
     /// StoryFlow Editor's runtime-layout.js, for this Graphic's size and <see cref="labelGap"/>. Every colour is a field
     /// below, except two that follow others as in StoryFlow Editor: the rims are drawn in the normal fill and the
     /// pointer in the hover text colour.</para>
-    /// <para>The mesh paints in the order StoryFlow Editor paints the parts: each option's segment, its shade and its
-    /// leader; the slots no option takes and the two stretches that close the ring, each with its shade; the hub; the
+    /// <para>The mesh paints in the order StoryFlow Editor paints the parts: the back, its fill and then the line round
+    /// it, which keep the ring readable over a light scene; each option's segment, its shade, its leader's dark edge and
+    /// its leader; the slots no option takes and the two stretches that close the ring, each with its shade; the hub; the
     /// outer rim, then the inner one; the pointer's rest circle, then its arrow. Gradients are vertex colours, so the
     /// mesh is cut at their stops and into steps fine enough that no curved edge strays half a du.</para>
+    /// <para>The back and the leaders' edges wear <see cref="backFill"/> and <see cref="edgeColor"/>, the same in every
+    /// state. Their defaults are StoryFlow Editor's, so a wheel saved before they were added draws them too.</para>
     /// <para>Each option is the Option1 to Option6 child in <see cref="options"/>: a <see cref="StoryFlowWheelOption"/>
     /// placed at its segment's box with the option's <see cref="StoryFlowTemplateOptionButton"/>, and its label as a
     /// child, placed at the label's anchor. An option's segment, leader and label wear the colours of its button's
@@ -58,6 +61,13 @@ namespace StoryFlow.UI.Templates
 
         [Tooltip("The shadow over every section, darkest at the hub's edge.")]
         public Color shadeDark = Color.black;
+
+        [Header("Back")]
+        [Tooltip("The back under the whole ring and its hub, inside the ring's outer edge.")]
+        public Color backFill = StoryFlowWheelLayout.BackColor;
+
+        [Tooltip("The line round the back, just outside the ring, and the edge along each leader line, in every state.")]
+        public Color edgeColor = StoryFlowWheelLayout.EdgeColor;
 
         [Header("Hub")]
         [Tooltip("The hub's far (top) edge.")]
@@ -182,7 +192,10 @@ namespace StoryFlow.UI.Templates
             else PointAt(StoryFlowWheelLayout.SlotAngle(slots[index]));
         }
 
-        /// <summary>Converts the four fills and the hub's two edges for a Linear project, over <paramref name="backdrop"/>.</summary>
+        /// <summary>
+        /// Converts the four fills and the hub's two edges for a Linear project, over <paramref name="backdrop"/>, and
+        /// the back's fill and the dark edge as shades over whatever scene lies behind the Wheel.
+        /// </summary>
         internal void MatchLinearFills(Color backdrop)
         {
             normalFill = StoryFlowTemplateColor.LinearMatch(normalFill, backdrop);
@@ -191,6 +204,8 @@ namespace StoryFlow.UI.Templates
             disabledFill = StoryFlowTemplateColor.LinearMatch(disabledFill, backdrop);
             hubFar = StoryFlowTemplateColor.LinearMatch(hubFar, backdrop);
             hubNear = StoryFlowTemplateColor.LinearMatch(hubNear, backdrop);
+            backFill = StoryFlowTemplateColor.LinearShade(backFill);
+            edgeColor = StoryFlowTemplateColor.LinearShade(edgeColor);
             SetVerticesDirty();
         }
 
@@ -428,11 +443,13 @@ namespace StoryFlow.UI.Templates
             var slots = StoryFlowWheelLayout.Slots(Shown());
             if (slots.Length == 0) return;
             var mesh = new Mesher(vh, rect, color);
+            Back(mesh, StoryFlowWheelLayout.BackLine(g));
             for (int i = 0; i < slots.Length; i++)
             {
                 var part = g.Slots[slots[i]];
                 var look = LookOf(i);
                 Section(mesh, g, part, Pick(look, normalFill, hoverFill, pressedFill, disabledFill));
+                Leader(mesh, StoryFlowWheelLayout.Placed(part.Edge), edgeColor);
                 Leader(mesh, StoryFlowWheelLayout.Placed(part.Leader), Pick(look, normalLeader, hoverLeader, pressedLeader, disabledLeader));
             }
             foreach (var slot in AllSlots)
@@ -528,7 +545,16 @@ namespace StoryFlow.UI.Templates
             return stops[stops.Length - 1].Alpha;
         }
 
-        // A leader line: its outline is the two sides of a line bent once, start, bend, end, then back.
+        // The back: its fill, the inner ellipse of its line, then the line, the band out to the outer one. Both run
+        // through the same points of the inner ellipse, so the two meet without overlapping.
+        private void Back(Mesher mesh, (Vector2 Centre, Vector2 Outer, Vector2 Inner) line)
+        {
+            for (int i = 0; i < EllipsePoints; i++)
+                mesh.Triangle(line.Centre, line.Centre + Vector2.Scale(Around(i), line.Inner), line.Centre + Vector2.Scale(Around(i + 1), line.Inner), backFill);
+            Rim(mesh, line, edgeColor);
+        }
+
+        // A leader line or its edge: its outline is the two sides of a line bent once, start, bend, end, then back.
         private static void Leader(Mesher mesh, Vector2[] outline, Color ink)
         {
             mesh.Quad(outline[0], outline[1], outline[4], outline[5], ink, ink, ink, ink);

@@ -30,19 +30,20 @@ namespace StoryFlow.Tests
         private static readonly string[] Parts =
             { "Line", "Wheel", "Option1", "Option2", "Option3", "Option4", "Option5", "Option6", "Back", "Leave" };
 
-        // The sheet's section 6 at 1920x1080, unrounded, with Leave at [W - 56, 1024, 32, 32] (E7).
-        private static readonly float[] Line = { 520, 667, 880, 27 };
-        private static readonly float[] Wheel = { 410, 720, 1100, 320 };
+        // The sheet's section 6 at 1920x1080, unrounded, with Leave at [W - 56, 1024, 32, 32] (E7), and the Line, the
+        // Wheel and its options 32 lower, as the sheet's changes since 2026-12-07 move them.
+        private static readonly float[] Line = { 520, 699, 880, 27 };
+        private static readonly float[] Wheel = { 410, 752, 1100, 320 };
         private static readonly float[] Back = { 24, 1024, 32, 32 };
         private static readonly float[] Leave = { 1864, 1024, 32, 32 };
         private static readonly Dictionary<string, float[]> Segments = new Dictionary<string, float[]>
         {
-            ["Option1"] = new[] { 994.188f, 806.083f, 104.159f, 40.552f },
-            ["Option2"] = new[] { 1074.838f, 847.991f, 38.481f, 63.552f },
-            ["Option3"] = new[] { 994.188f, 901.216f, 104.159f, 52.701f },
-            ["Option4"] = new[] { 821.653f, 806.083f, 104.159f, 40.552f },
-            ["Option5"] = new[] { 806.681f, 847.991f, 38.481f, 63.552f },
-            ["Option6"] = new[] { 821.653f, 901.216f, 104.159f, 52.701f },
+            ["Option1"] = new[] { 994.188f, 838.083f, 104.159f, 40.552f },
+            ["Option2"] = new[] { 1074.838f, 879.991f, 38.481f, 63.552f },
+            ["Option3"] = new[] { 994.188f, 933.216f, 104.159f, 52.701f },
+            ["Option4"] = new[] { 821.653f, 838.083f, 104.159f, 40.552f },
+            ["Option5"] = new[] { 806.681f, 879.991f, 38.481f, 63.552f },
+            ["Option6"] = new[] { 821.653f, 933.216f, 104.159f, 52.701f },
         };
 
         private static Dictionary<string, float[]> With(params Dictionary<string, float[]>[] parts)
@@ -100,8 +101,8 @@ namespace StoryFlow.Tests
             }
 
             var line = ui.lineText;
-            Assert.That(line.font.name, Is.EqualTo("Rubik-Regular SDF"));
-            Assert.That(line.fontSharedMaterial.name, Is.EqualTo("Rubik-Regular SDF Shadow"), "the Line wears the shadow");
+            Assert.That(line.font.name, Is.EqualTo("Rubik-Regular SDF Outline"));
+            Assert.That(line.fontSharedMaterial.name, Is.EqualTo("Rubik-Regular SDF Outline Shadow"), "the Line wears the shadow and the outline");
             Assert.That(line.fontSize, Is.EqualTo(22.67f).Within(0.001f));
             AssertColor(line.color, Hex("fcfeff"), 0.5f / 255f, "the Line's text");
             Assert.That(line.richText, Is.False);
@@ -123,6 +124,8 @@ namespace StoryFlow.Tests
             AssertColor(wheel.hubNear, new Color32(130, 145, 162, 66), 0.5f / 255f, "the hub's near edge, the fill's colour at 0.26");
             AssertColor(wheel.shadeLight, Color.white, 0f, "the shade's light");
             AssertColor(wheel.shadeDark, Color.black, 0f, "the shade's shadow");
+            AssertColor(wheel.backFill, new Color(0f, 0f, 0f, 0.55f), 0.5f / 255f, "the back's fill, black at 0.55");
+            AssertColor(wheel.edgeColor, new Color(0f, 0f, 0f, 0.8f), 0.5f / 255f, "the back's line and the leaders' edges, black at 0.8");
             Assert.That(wheel.labelGap, Is.EqualTo(16f));
             Assert.That(wheel.raycastTarget, Is.False, "the ring lets clicks through to the Stage");
             for (int i = 1; i <= 6; i++)
@@ -135,8 +138,8 @@ namespace StoryFlow.Tests
                 Assert.That(button.transition, Is.EqualTo(Selectable.Transition.None), "the Wheel draws Option" + i);
                 var label = Find(option, "OptionLabel" + i).GetComponent<TMP_Text>();
                 Assert.That(hit.label, Is.SameAs(label));
-                Assert.That(label.font.name, Is.EqualTo("Rubik-Regular SDF"));
-                Assert.That(label.fontSharedMaterial.name, Is.EqualTo("Rubik-Regular SDF Material"), "labels have no shadow");
+                Assert.That(label.font.name, Is.EqualTo("Rubik-Regular SDF Outline"));
+                Assert.That(label.fontSharedMaterial.name, Is.EqualTo("Rubik-Regular SDF Outline Material"), "labels have an outline and no shadow");
                 Assert.That(label.fontSize, Is.EqualTo(20f));
                 Assert.That(label.richText, Is.False);
             }
@@ -144,6 +147,8 @@ namespace StoryFlow.Tests
             // Sheet 4.8: the list's rows.
             var row = Find(ui, "OptionTemplate").GetComponent<StoryFlowTemplateOptionButton>();
             Assert.That(row.label.fontSize, Is.EqualTo(20f));
+            Assert.That(row.label.font.name, Is.EqualTo("Rubik-Regular SDF Outline"));
+            Assert.That(row.label.fontSharedMaterial.name, Is.EqualTo("Rubik-Regular SDF Outline Material"), "a row's text has an outline");
             Assert.That(row.label.alignment, Is.EqualTo(TextAlignmentOptions.Center));
             AssertColor(row.normalTextColor, Hex("fcfdfe"), 0.5f / 255f, "a row's text");
             AssertColor(row.hoverTextColor, Hex("ff8a1f"), 0.5f / 255f, "the highlighted row's text");
@@ -166,7 +171,7 @@ namespace StoryFlow.Tests
             try
             {
                 Assert.That(editor.GetType().Name, Is.EqualTo("GenericInspector"), "every serialized field drawn");
-                foreach (var field in new[] { "normalFill", "hoverFill", "disabledFill", "hubFar", "normalLeader", "hoverText", "labelGap" })
+                foreach (var field in new[] { "normalFill", "hoverFill", "disabledFill", "hubFar", "backFill", "edgeColor", "normalLeader", "hoverText", "labelGap" })
                     Assert.That(editor.serializedObject.FindProperty(field), Is.Not.Null, field);
             }
             finally
@@ -249,8 +254,8 @@ namespace StoryFlow.Tests
             yield return WaitSettled(ui);
             AssertNear(RectOf(ui.backButton), Back, 2f, "Back at 1440");
             AssertNear(RectOf(ui.leaveButton), new[] { 1384f, 1024f, 32f, 32f }, 2f, "Leave at 1440");
-            AssertNear(RectOf(ui.lineText), new[] { 280f, 667f, 880f, 27f }, 4f, "the Line at 1440");
-            AssertNear(RectOf(ui.wheel), new[] { 170f, 720f, 1100f, 320f }, 2f, "the Wheel at 1440");
+            AssertNear(RectOf(ui.lineText), new[] { 280f, 699f, 880f, 27f }, 4f, "the Line at 1440");
+            AssertNear(RectOf(ui.wheel), new[] { 170f, 752f, 1100f, 320f }, 2f, "the Wheel at 1440");
             Stage(ui, 2520f);
             AssertNear(RectOf(ui.leaveButton), new[] { 2464f, 1024f, 32f, 32f }, 2f, "Leave at 2520");
             AssertNear(RectOf(ui.backButton), Back, 2f, "Back at 2520");
@@ -306,7 +311,7 @@ namespace StoryFlow.Tests
                 yield return WaitSettled(ui);
                 Assert.That(ui.wheel.gameObject.activeInHierarchy, Is.False, count + " options: the Wheel is inactive");
                 float height = count * 40 + (count - 1) * 16f;
-                float top = 1040f - height;
+                float top = 1072f - height;
                 for (int i = 1; i <= count; i++)
                 {
                     var row = Shown(ui, "Option" + i);
@@ -435,7 +440,54 @@ namespace StoryFlow.Tests
             AssertMeshInside(ui.wheel, "with the pointer out at left-top");
         }
 
-        // A Linear project converts the Wheel's translucent fills and its hub once, over black (U17).
+        // The back is painted first, under every other part: its fill, the ellipse of the outer edge, then the line round
+        // it, the band out to the ellipse EDGE.WIDTH wider, the two sharing their seam. Then each option's leader lies on
+        // its dark edge, one colour in every look, and the slots no option takes have none.
+        [UnityTest]
+        public IEnumerator TheBackLiesUnderTheRingAndEachLeaderOverItsEdge()
+        {
+            var (_, ui) = Staged(1920f);
+            ui.HandleDialogueUpdated(Said("Pick.", null, "A.", "B.", "C."));
+            yield return WaitSettled(ui);
+            var wheel = ui.wheel;
+            var g = StoryFlowWheelLayout.Compute(1100f, 320f, 16f);
+            var rect = wheel.rectTransform.rect;
+            var centre = new Vector2(g.Cx, g.Cy);
+            Vector2 OnWheel(UIVertex v) => new Vector2(v.position.x - rect.xMin, rect.yMax - v.position.y);
+            float Reach(Vector2 p, float rx, float ry) => new Vector2((p.x - centre.x) / rx, (p.y - centre.y) / ry).magnitude;
+
+            var triangles = Triangles(wheel);
+            Color32 fill = wheel.backFill, edge = wheel.edgeColor;
+            int at = 0;
+            while (at < triangles.Count && triangles[at].All(v => v.color.Equals(fill))) at++;
+            Assert.That(at, Is.GreaterThan(0), "the back's fill comes first");
+            float outer = g.Outer, tilt = (float)StoryFlowWheelLayout.WHEEL.TILT, w = (float)StoryFlowWheelLayout.WHEEL.EDGE.WIDTH;
+            foreach (var v in triangles.Take(at).SelectMany(t => t))
+                Assert.That(Reach(OnWheel(v), outer, tilt * outer), Is.LessThanOrEqualTo(1.0005f), "the fill lies inside the outer edge's ellipse: " + OnWheel(v));
+            Assert.That(triangles.Take(at).SelectMany(t => t).Max(v => Reach(OnWheel(v), outer, tilt * outer)), Is.EqualTo(1f).Within(0.0005f),
+                "and reaches it");
+            int band = at;
+            while (at < triangles.Count && triangles[at].All(v => v.color.Equals(edge))) at++;
+            Assert.That(at, Is.GreaterThan(band), "the line round the back comes next");
+            foreach (var v in triangles.Skip(band).Take(at - band).SelectMany(t => t))
+            {
+                var p = OnWheel(v);
+                Assert.That(Reach(p, outer, tilt * outer), Is.GreaterThanOrEqualTo(0.9995f), "the line lies outside the fill: " + p);
+                Assert.That(Reach(p, outer + w, tilt * outer + w), Is.LessThanOrEqualTo(1.0005f), "and inside the ellipse EDGE.WIDTH wider: " + p);
+            }
+            Assert.That(triangles.Skip(at).SelectMany(t => t).Count(v => v.color.Equals(fill)), Is.Zero, "the back is drawn once");
+
+            AssertEdges(wheel, g, triangles.Skip(at).ToList(), 3, "at rest");
+            Hover(Shown(ui, "Option2"));
+            yield return WaitSettled(ui);
+            AssertEdges(wheel, g, Triangles(wheel).Skip(at).ToList(), 3, "with Option2 hovered");
+            ui.HandleDialogueUpdated(Said("Pick.", null, "A.", "B.", "C.", "D.", "E.", "F."));
+            yield return WaitSettled(ui);
+            AssertEdges(wheel, g, Triangles(wheel).Skip(at).ToList(), 6, "with six options");
+        }
+
+        // A Linear project converts the Wheel's translucent fills and its hub once, over black (U17), and its back and dark
+        // edge as shades over the scene.
         [Test]
         public void ALinearProjectConvertsTheWheelsFills()
         {
@@ -448,6 +500,8 @@ namespace StoryFlow.Tests
                 AssertColor(ui.wheel.disabledFill, StoryFlowTemplateColor.LinearMatch(Hex("8291a233"), Color.black), 0.5f / 255f, "disabled fill");
                 AssertColor(ui.wheel.hubFar, StoryFlowTemplateColor.LinearMatch(Hex("07090cc7"), Color.black), 0.5f / 255f, "hub's far edge");
                 AssertColor(ui.wheel.hubNear, StoryFlowTemplateColor.LinearMatch(Hex("8291a242"), Color.black), 0.5f / 255f, "hub's near edge");
+                AssertColor(ui.wheel.backFill, new Color(0f, 0f, 0f, 0.8294f), 0.5f / 255f, "the back's fill, a shade that darkens white as StoryFlow Editor's 0.55 does");
+                AssertColor(ui.wheel.edgeColor, new Color(0f, 0f, 0f, 0.9669f), 0.5f / 255f, "the dark edge, a shade that darkens white as StoryFlow Editor's 0.8 does");
                 Assert.That(ui.wheel.normalFill, Is.Not.EqualTo(Hex("8291a28c")), "converted");
             }
             finally
@@ -475,7 +529,7 @@ namespace StoryFlow.Tests
             var (_, ui) = Staged(1920f);
             ui.HandleDialogueUpdated(Said("Pick.", null, "A.", "B.", "C.", "D.", "E.", "F."));
             yield return WaitSettled(ui);
-            var expected = new[] { (1209.472f, 772.925f), (1209.472f, 880f), (1209.472f, 987.075f), (410f, 772.925f), (410f, 880f), (410f, 987.075f) };
+            var expected = new[] { (1209.472f, 804.925f), (1209.472f, 912f), (1209.472f, 1019.075f), (410f, 804.925f), (410f, 912f), (410f, 1019.075f) };
             for (int i = 0; i < 6; i++)
             {
                 var text = ui.wheel.options[i].label;
@@ -576,6 +630,39 @@ namespace StoryFlow.Tests
                 var vertices = new List<UIVertex>();
                 helper.GetUIVertexStream(vertices);
                 return vertices;
+            }
+        }
+
+        // The triangles the Wheel would draw now, in the order it draws them.
+        private static List<UIVertex[]> Triangles(Graphic graphic)
+        {
+            var vertices = MeshOf(graphic);
+            return Enumerable.Range(0, vertices.Count / 3).Select(i => vertices.Skip(i * 3).Take(3).ToArray()).ToList();
+        }
+
+        // After the back, each shown option's edge, two quads in edgeColor at its edge's outline, comes right before its
+        // leader, two quads in its leader's colour; no other triangle wears edgeColor.
+        private static void AssertEdges(StoryFlowWheelGraphic wheel, StoryFlowWheelLayout.WheelGeometry g, List<UIVertex[]> triangles, int shown, string state)
+        {
+            Color32 edge = wheel.edgeColor;
+            var rect = wheel.rectTransform.rect;
+            var slots = StoryFlowWheelLayout.Slots(shown);
+            var leaders = new HashSet<Color32>(new Color32[] { wheel.normalLeader, wheel.hoverLeader, wheel.pressedLeader, wheel.disabledLeader });
+            var edges = Enumerable.Range(0, triangles.Count).Where(i => triangles[i].All(v => v.color.Equals(edge))).ToList();
+            Assert.That(edges, Has.Count.EqualTo(4 * shown), state + ": two quads of edge for each option");
+            Assert.That(triangles.SelectMany(t => t).Count(v => v.color.Equals(edge)), Is.EqualTo(12 * shown), state + ": nothing else wears the edge's colour");
+            for (int i = 0; i < shown; i++)
+            {
+                int first = edges[4 * i];
+                Assert.That(edges.Skip(4 * i).Take(4), Is.EqualTo(Enumerable.Range(first, 4)), state + ": Option" + (i + 1) + "'s edge is one run");
+                Assert.That(triangles.Skip(first + 4).Take(4).All(t => t.All(v => leaders.Contains(v.color))), Is.True,
+                    state + ": Option" + (i + 1) + "'s leader lies right over its edge");
+                var outline = StoryFlowWheelLayout.Placed(g.Slots[slots[i]].Edge);
+                foreach (var v in triangles.Skip(first).Take(4).SelectMany(t => t))
+                {
+                    var p = new Vector2(v.position.x - rect.xMin, rect.yMax - v.position.y);
+                    Assert.That(outline.Min(o => (o - p).magnitude), Is.LessThan(0.001f), state + ": Option" + (i + 1) + "'s edge is drawn at its outline: " + p);
+                }
             }
         }
 

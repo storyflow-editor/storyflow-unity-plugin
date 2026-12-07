@@ -1,16 +1,18 @@
 #if UNITY_EDITOR
+using System.IO;
 using NUnit.Framework;
 using TMPro;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TextCore.LowLevel;
 
 namespace StoryFlow.Tests
 {
     /// <summary>
     /// The fonts and images the dialogue templates share, as StoryFlow Editor's template builder
     /// (npm run unity:templates) leaves them in Runtime/UI/Templates: each Rubik font asset dynamic on its TTF at the
-    /// settings it was made with, Regular's bold, both fonts' italic, the shadow material and each image's sprite
-    /// settings.
+    /// settings it was made with, Regular's bold, both fonts' italic, the shadow material, the Dialogue Wheel's outlined
+    /// Regular and its looks and each image's sprite settings.
     /// </summary>
     public class TemplateAssetsTests
     {
@@ -52,6 +54,63 @@ namespace StoryFlow.Tests
             // TextMeshPro takes a material for a font only when it draws from that font's atlas.
             var regular = Load<TMP_FontAsset>(Fonts + "/Rubik-Regular SDF.asset");
             Assert.That(shadow.GetTexture(ShaderUtilities.ID_MainTex), Is.EqualTo(regular.atlasTexture));
+        }
+
+        // The Dialogue Wheel's outlined Regular: Regular again, padded 18 so its distance field holds a 2 du outline.
+        [Test]
+        public void TheOutlinedFontAssetIsDynamicOnRegularsTtf()
+        {
+            var asset = Load<TMP_FontAsset>(Fonts + "/Rubik-Regular SDF Outline.asset");
+            Assert.That(asset.atlasPopulationMode, Is.EqualTo(AtlasPopulationMode.Dynamic));
+            Assert.That(asset.faceInfo.pointSize, Is.EqualTo(90));
+            Assert.That(asset.atlasPadding, Is.EqualTo(18));
+            Assert.That(asset.atlasRenderMode, Is.EqualTo(GlyphRenderMode.SDFAA));
+            Assert.That(asset.atlasWidth, Is.EqualTo(1024));
+            Assert.That(asset.atlasHeight, Is.EqualTo(1024));
+            Assert.That(asset.isMultiAtlasTexturesEnabled, Is.True);
+            Assert.That(asset.sourceFontFile, Is.EqualTo(Load<Font>(Fonts + "/Rubik-Regular.ttf")));
+            Assert.That(asset.italicStyle, Is.EqualTo(Load<TMP_FontAsset>(Fonts + "/Rubik-Regular SDF.asset").italicStyle));
+            // Saved empty, so the package never holds the glyphs a run of the builder happened to draw.
+            var saved = File.ReadAllText(Path.GetFullPath(Fonts + "/Rubik-Regular SDF Outline.asset"));
+            StringAssert.Contains("m_GlyphTable: []", saved);
+            StringAssert.Contains("m_CharacterTable: []", saved);
+        }
+
+        // An outline is a black line along each glyph's edge, as wide inside as outside, with the face dilated by as
+        // much, so the glyphs keep their weight and all the black shows outside them: 2 du at the size the text is
+        // drawn at. The labels and the rows (20 du) wear the asset's own material, the Line (22.67 du) its shadow preset.
+        [TestCase("Rubik-Regular SDF Outline.asset", 20f)]
+        [TestCase("Rubik-Regular SDF Outline Shadow.mat", 22.67f)]
+        public void EachOutlinedLookDrawsTwoDuOfBlackOutsideTheGlyphs(string file, float fontSize)
+        {
+            var outlined = Load<TMP_FontAsset>(Fonts + "/Rubik-Regular SDF Outline.asset");
+            var look = file.EndsWith(".mat") ? Load<Material>(Fonts + "/" + file) : outlined.material;
+            Assert.That(look.shader.name, Is.EqualTo("TextMeshPro/Mobile/Distance Field"));
+            // TextMeshPro takes a material for a font only when it draws from that font's atlas.
+            Assert.That(look.GetTexture(ShaderUtilities.ID_MainTex), Is.EqualTo(outlined.atlasTexture));
+            Assert.That(look.IsKeywordEnabled("OUTLINE_ON"), Is.True);
+            Assert.That(look.GetColor(ShaderUtilities.ID_OutlineColor), Is.EqualTo(Color.black));
+            Assert.That(look.GetFloat(ShaderUtilities.ID_WeightNormal), Is.Zero);
+            Assert.That(look.GetFloat(ShaderUtilities.ID_WeightBold), Is.Zero);
+            float width = look.GetFloat(ShaderUtilities.ID_OutlineWidth);
+            Assert.That(look.GetFloat(ShaderUtilities.ID_FaceDilate), Is.EqualTo(width), "the face grows by half the line, so the glyphs keep their weight");
+            // The field falls from 0.5 at the edge to 0 over the padding, and TextMeshPro scales the width by P / (P + 1).
+            float padding = outlined.atlasPadding;
+            float reach = width * padding / (padding + 1) * 2 * padding * fontSize / outlined.faceInfo.pointSize;
+            Assert.That(reach, Is.EqualTo(2f).Within(0.001f), "du of black outside each glyph");
+        }
+
+        // The Line's preset keeps the shadow material's underlay.
+        [Test]
+        public void TheLinesOutlinedLookHasTheShadowsUnderlay()
+        {
+            var line = Load<Material>(Fonts + "/Rubik-Regular SDF Outline Shadow.mat");
+            var shadow = Load<Material>(Fonts + "/Rubik-Regular SDF Shadow.mat");
+            Assert.That(line.IsKeywordEnabled("UNDERLAY_ON"), Is.True);
+            Assert.That(line.GetColor(ShaderUtilities.ID_UnderlayColor), Is.EqualTo(shadow.GetColor(ShaderUtilities.ID_UnderlayColor)));
+            foreach (var property in new[] { ShaderUtilities.ID_UnderlayOffsetX, ShaderUtilities.ID_UnderlayOffsetY, ShaderUtilities.ID_UnderlayDilate, ShaderUtilities.ID_UnderlaySoftness })
+                Assert.That(line.GetFloat(property), Is.EqualTo(shadow.GetFloat(property)));
+            Assert.That(Load<TMP_FontAsset>(Fonts + "/Rubik-Regular SDF Outline.asset").material.IsKeywordEnabled("UNDERLAY_ON"), Is.False, "the labels have no shadow");
         }
 
         [TestCase("back", 48, 48, true)]
