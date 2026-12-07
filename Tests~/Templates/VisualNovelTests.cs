@@ -20,7 +20,7 @@ namespace StoryFlow.Tests
     /// build sheet for it (docs/ui-parity/build-sheet-wheel-visual-novel.md in the editor's repository), staged at 1920
     /// du. A real component walks the parity story as the parity contract walks it, with the template's own input: a
     /// click on the Continue twice, a click on Option1, a hover and Enter on the next line's Option1, then Back. At each
-    /// state every part shown sits where the sheet's section 6 measured it, with Leave under Back (E7), and every other
+    /// state every part shown sits where the sheet's section 6 measured it, with Back under Leave (E7), and every other
     /// part is absent. The story has no pictures, so the Background and the Portrait are absent there; made-up lines with
     /// pictures place them. Then the Line's text (Review Focus 2), the typewriter and the options after it (U6), Leave,
     /// Back and a restart while it types (Review Focus 4), the Continue, a stage narrower than the options (P8), a
@@ -39,7 +39,7 @@ namespace StoryFlow.Tests
 
         // StoryFlow Editor's capture at 1920x1080: the box at least 300 tall along the bottom, padded 28 by 48, the Line
         // one 34 line at its top and the options' 900 column 14 under it, rows 40 tall and 4 apart; the box grows upward
-        // past 300, with the plate on its top edge, Back at the top of its right column with Leave under it (E7) and the
+        // past 300, with the plate on its top edge, Leave at the top of its right column with Back under it (E7) and the
         // Continue at the column's bottom.
         private const float BoxHeight = 300f;
         private const float LineHeight = 34f;
@@ -76,10 +76,10 @@ namespace StoryFlow.Tests
             {
                 ["TextBox"] = new[] { 0f, top, 1920f, height },
                 ["Line"] = new[] { 48f, top + 28f, 1768f, LineHeight },
-                ["Leave"] = new[] { 1840f, top + 76f, 32f, 32f },
+                ["Leave"] = new[] { 1840f, top + 28f, 32f, 32f },
             };
             if (plate > 0f) parts["Speaker"] = new[] { 48f, top - 22f, plate, PlateHeight };
-            if (back) parts["Back"] = new[] { 1840f, top + 28f, 32f, 32f };
+            if (back) parts["Back"] = new[] { 1840f, top + 76f, 32f, 32f };
             if (rows == 0) parts["Continue"] = Continue;
             else
             {
@@ -333,7 +333,7 @@ namespace StoryFlow.Tests
 
         // Review Focus 2, E13 and sheet 7.3 to 7.7: the Line shows story text as written, keeps its breaks (a CRLF as one),
         // shows each text block on a line of its own after it and wraps at W - 156. A Line past the box's 244 grows the
-        // box upward, the plate and Back with it, its bottom and the Continue staying put.
+        // box upward, the plate, Leave and Back with it, its bottom and the Continue staying put.
         [UnityTest]
         public IEnumerator TheLineShowsItsTextAsWrittenWithItsBreaksAndSevenLines()
         {
@@ -370,8 +370,8 @@ namespace StoryFlow.Tests
             Assert.That(lineRect[3], Is.GreaterThan(244f), "nine lines pass the box's 244");
             AssertNear(grown, new[] { 0f, 1080f - (56f + lineRect[3]), 1920f, 56f + lineRect[3] }, 1f, "the box grows upward around the Line");
             AssertNear(lineRect, new[] { 48f, grown[1] + 28f, 1768f, lineRect[3] }, 1f, "the Line at the box's top");
-            AssertNear(RectOf(ui.backButton), new[] { 1840f, grown[1] + 28f, 32f, 32f }, 1f, "Back moves up with the box");
-            AssertNear(RectOf(ui.leaveButton), new[] { 1840f, grown[1] + 76f, 32f, 32f }, 1f, "and Leave under it");
+            AssertNear(RectOf(ui.leaveButton), new[] { 1840f, grown[1] + 28f, 32f, 32f }, 1f, "Leave moves up with the box");
+            AssertNear(RectOf(ui.backButton), new[] { 1840f, grown[1] + 76f, 32f, 32f }, 1f, "and Back under it");
             AssertNear(RectOf(Find(ui, "Speaker")), new[] { 48f, grown[1] - 22f, MaraPlate, PlateHeight }, 4f, "the plate stays on its top edge");
             AssertNear(RectOf(Find(ui, "Continue")), Continue, 1f, "the Continue stays at the bottom");
 
@@ -553,8 +553,8 @@ namespace StoryFlow.Tests
             var narrowLine = RectOf(Find(ui, "Line"));
             AssertNear(narrowLine, new[] { 48f, 808f, 455.5f, narrowLine[3] }, 0.5f, "the Line");
             Assert.That(narrowLine[3], Is.LessThanOrEqualTo(244f), "in the box's 300");
-            AssertNear(RectOf(ui.backButton), new[] { 527.5f, 808f, 32f, 32f }, 0.5f, "Back keeps its place while hidden");
-            AssertNear(RectOf(ui.leaveButton), new[] { 527.5f, 856f, 32f, 32f }, 0.5f, "Leave");
+            AssertNear(RectOf(ui.leaveButton), new[] { 527.5f, 808f, 32f, 32f }, 0.5f, "Leave");
+            AssertNear(RectOf(ui.backButton), new[] { 527.5f, 856f, 32f, 32f }, 0.5f, "Back keeps its place while hidden");
             AssertNear(RectOf(Find(ui, "Continue")), new[] { 527.5f, 1020f, 32f, 32f }, 0.5f, "the Continue");
             Assert.That(ui.PressKey(StoryFlowTemplateKey.Space), Is.True);
             yield return WaitSettled(ui);
@@ -565,7 +565,7 @@ namespace StoryFlow.Tests
             var lineNow = RectOf(Find(ui, "Line"));
             AssertNear(RectOf(Find(ui, "Options")), new[] { 48f, lineNow[1] + lineNow[3] + 14f, 900f, 128f }, 0.5f, "only the options overflow, to the right");
             AssertNear(RectOf(Find(ui, "TextBox")), new[] { 0f, 780f, 607.5f, 300f }, 0.5f, "the TextBox stays");
-            AssertNear(RectOf(ui.backButton), new[] { 527.5f, 808f, 32f, 32f }, 0.5f, "and Back");
+            AssertNear(RectOf(ui.backButton), new[] { 527.5f, 856f, 32f, 32f }, 0.5f, "and Back");
         }
 
         // ---------------------------------------------------------------------------------------------------------

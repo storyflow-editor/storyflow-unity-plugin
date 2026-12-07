@@ -12,7 +12,7 @@ namespace StoryFlow.UI.Templates
     /// The Visual Novel dialogue template of StoryFlow Editor's Library: the scene's background over the whole stage, the
     /// speaker's portrait standing large at the bottom centre, a dark text box along the bottom with a gold name plate on
     /// its top edge, the line in it and the options in a column under the line. The box keeps its height while its
-    /// content fits and grows upward when it needs more, the plate with it. Back and Leave sit at the top of the box's
+    /// content fits and grows upward when it needs more, the plate with it. Leave and Back sit at the top of the box's
     /// right column and the Continue chevron at its bottom.
     /// </summary>
     /// <remarks>
