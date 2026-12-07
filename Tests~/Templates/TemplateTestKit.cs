@@ -200,6 +200,17 @@ namespace StoryFlow.Tests
                 Assert.That(actual[i], Is.EqualTo(expected[i]).Within(tolerance), because + ": " + actual + " not " + expected);
         }
 
+        /// <summary>
+        /// Checks a template button's <see cref="StoryFlowTemplateOptionButton.Look"/>, its fill as drawn and its text's
+        /// colour, each within half a step.
+        /// </summary>
+        protected static void AssertButtonLook(StoryFlowTemplateOptionButton button, StoryFlowButtonLook look, Color fill, Color text, string because)
+        {
+            Assert.That(button.Look, Is.EqualTo(look), because);
+            AssertColor(button.targetGraphic.canvasRenderer.GetColor(), fill, 0.5f / 255f, because + ": the fill");
+            AssertColor(button.label.color, text, 0.5f / 255f, because + ": the text");
+        }
+
         /// <summary>The colour <c>#</c><paramref name="rgba"/>.</summary>
         protected static Color Hex(string rgba)
         {

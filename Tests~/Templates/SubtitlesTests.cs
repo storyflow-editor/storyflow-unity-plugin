@@ -169,6 +169,29 @@ namespace StoryFlow.Tests
             Assert.That(component.IsDialogueActive(), Is.False, "a click on Leave ends the dialogue");
         }
 
+        // The sheet's pressed row is its hovered one: a row held down draws the hover fill and text.
+        [UnityTest]
+        public IEnumerator AHeldRowDrawsItsHoverLook()
+        {
+            var (component, ui) = Staged();
+            yield return WaitSettled(ui);
+            var showReplies = Find(ui, "ShowReplies").GetComponent<Button>();
+            Click(showReplies);
+            yield return WaitSettled(ui);
+            Click(showReplies);
+            yield return WaitSettled(ui);
+            Assert.That(NodeOf(component), Is.EqualTo(Options3));
+            var row = Find(ui, "Option2").GetComponent<StoryFlowTemplateOptionButton>();
+            Hover(row);
+            var lit = row.targetGraphic.canvasRenderer.GetColor();
+            AssertColor(lit, row.colors.selectedColor, 0.5f / 255f, "hovered, the row draws its lit fill");
+            AssertButtonLook(row, StoryFlowButtonLook.Hover, lit, Hex("fcfdfe"), "hovered");
+            Press(row);
+            AssertButtonLook(row, StoryFlowButtonLook.Pressed, lit, Hex("fcfdfe"), "held down, the hover fill and text still");
+            Release(row);
+            AssertButtonLook(row, StoryFlowButtonLook.Hover, lit, Hex("fcfdfe"), "let go");
+        }
+
         // ---------------------------------------------------------------------------------------------------------
         // Made-up lines
         // ---------------------------------------------------------------------------------------------------------

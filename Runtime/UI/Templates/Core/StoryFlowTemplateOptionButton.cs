@@ -15,11 +15,12 @@ namespace StoryFlow.UI.Templates
     /// </summary>
     /// <remarks>
     /// On an option the highlight alone lights the row: the template's highlight is the EventSystem's selection, so a
-    /// selected option draws its Selected colour (the hover look) and any other draws its Normal colour, whatever the
-    /// pointer does, and a pressed option looks as hovered. Hovering an option gives the template the highlight, and a
-    /// click chooses it only while the options take input. Back, Leave and ShowReplies keep every state, with
-    /// navigation None and their pressed colour equal to normal. The input module's submit is ignored on a frame where
-    /// Space, Enter or Keypad Enter went down, since the template answered that key itself.
+    /// selected option draws its Selected colour (the hover look) and any other draws its Normal colour, whatever else the
+    /// pointer does. Only an option the pointer holds down while over it draws its Pressed colour and text, over the
+    /// highlight; dragged off it, or let go, it goes back to the highlight's look. Hovering an option gives the template
+    /// the highlight, and a click chooses it only while the options take input. Back, Leave and ShowReplies keep every
+    /// state, with navigation None and their pressed colour equal to normal. The input module's submit is ignored on a
+    /// frame where Space, Enter or Keypad Enter went down, since the template answered that key itself.
     /// </remarks>
     public class StoryFlowTemplateOptionButton : Button, IPointerMoveHandler
     {
@@ -29,10 +30,10 @@ namespace StoryFlow.UI.Templates
         [Tooltip("The text's colour at rest.")]
         public Color normalTextColor = Color.white;
 
-        [Tooltip("The text's colour while hovered, and on an option while highlighted or pressed.")]
+        [Tooltip("The text's colour while hovered, and on an option while highlighted.")]
         public Color hoverTextColor = Color.white;
 
-        [Tooltip("The text's colour while Back, Leave or ShowReplies is pressed.")]
+        [Tooltip("The text's colour while the button is pressed: on an option, while the pointer holds it down over it.")]
         public Color pressedTextColor = Color.white;
 
         [Tooltip("The text's colour while the button can't be used.")]
@@ -40,6 +41,7 @@ namespace StoryFlow.UI.Templates
 
         private StoryFlowTemplateUI template;
         private bool selected;
+        private bool pointerInside;
 
         /// <summary>The option this row shows, counted from 0 among the options on screen; -1 on Back, Leave and ShowReplies.</summary>
         public int Index { get; private set; } = -1;
@@ -69,6 +71,7 @@ namespace StoryFlow.UI.Templates
         protected override void InstantClearState()
         {
             selected = false;
+            pointerInside = false;
             base.InstantClearState();
         }
 
@@ -87,6 +90,7 @@ namespace StoryFlow.UI.Templates
 
         public override void OnPointerEnter(PointerEventData eventData)
         {
+            pointerInside = true;
             base.OnPointerEnter(eventData);
             if (IsOption) template.PointerEntered(this, eventData.IsPointerMoving());
         }
@@ -98,6 +102,7 @@ namespace StoryFlow.UI.Templates
 
         public override void OnPointerExit(PointerEventData eventData)
         {
+            pointerInside = false;
             base.OnPointerExit(eventData);
             if (IsOption) template.PointerLeft(this);
         }
@@ -122,7 +127,9 @@ namespace StoryFlow.UI.Templates
 
         protected override void DoStateTransition(SelectionState state, bool instant)
         {
-            if (IsOption && state != SelectionState.Disabled)
+            // An option held down by the pointer over it is pressed; a submit's brief press is not.
+            bool held = state == SelectionState.Pressed && pointerInside && IsPressed();
+            if (IsOption && state != SelectionState.Disabled && !held)
                 state = selected ? SelectionState.Selected : SelectionState.Normal;
             base.DoStateTransition(state, instant);
             switch (state)

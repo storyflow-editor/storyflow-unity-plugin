@@ -626,6 +626,30 @@ namespace StoryFlow.Tests
             Assert.That(Events.currentSelectedGameObject, Is.EqualTo(Find(ui, "Option2").gameObject), "the pointer's move onto Option2 highlights it");
         }
 
+        // Section 3: a row held down draws the pressed look, #c99a3c under #14171c, over the highlight's gold; dragged
+        // off it is unlit, back on it is pressed again and let go it is the highlight's gold, choosing nothing alone.
+        [UnityTest]
+        public IEnumerator AHeldRowDrawsThePressedLook()
+        {
+            var (component, ui) = Staged();
+            yield return ToOptions6(component, ui);
+            yield return WaitSettled(ui);
+            var row = Find(ui, "Option2").GetComponent<StoryFlowTemplateOptionButton>();
+            var rest = row.colors.normalColor;
+            AssertButtonLook(row, StoryFlowButtonLook.Normal, rest, Hex("f2f4f8"), "a row at rest");
+            Hover(row);
+            AssertButtonLook(row, StoryFlowButtonLook.Hover, Hex("e2b04a"), Hex("14171c"), "hovered, the row is the plate's gold");
+            Press(row);
+            AssertButtonLook(row, StoryFlowButtonLook.Pressed, Hex("c99a3c"), Hex("14171c"), "held down, the pressed gold");
+            Unhover(row);
+            AssertButtonLook(row, StoryFlowButtonLook.Normal, rest, Hex("f2f4f8"), "dragged off with the button held, unlit");
+            Hover(row);
+            AssertButtonLook(row, StoryFlowButtonLook.Pressed, Hex("c99a3c"), Hex("14171c"), "back on it, pressed again");
+            Release(row);
+            AssertButtonLook(row, StoryFlowButtonLook.Hover, Hex("e2b04a"), Hex("14171c"), "let go, the highlight's gold");
+            Assert.That(NodeOf(component), Is.EqualTo(Options6), "the press and release alone choose nothing");
+        }
+
         // U17: a Linear project converts the translucent fills: the rows, Back and Leave over the box.
         [Test]
         public void ALinearProjectMatchesTheFills()

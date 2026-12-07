@@ -24,8 +24,8 @@ namespace StoryFlow.Tests
     /// </summary>
     public class TemplateBaseTests : TemplateTestKit
     {
-        // The option rows' fills: the sheets' Subtitles fills for normal, lit and disabled, and two the base must never
-        // draw on an option, the raw hover and the press.
+        // The option rows' fills: the sheets' Subtitles fills for normal, lit and disabled, the raw hover the base must
+        // never draw on an option and the press, drawn while a row is held down.
         private static readonly Color Fill = Hex("8291a266");
         private static readonly Color LitFill = Hex("8291a2a6");
         private static readonly Color OffFill = Hex("8291a233");
@@ -278,17 +278,18 @@ namespace StoryFlow.Tests
                 AssertLook(row, StoryFlowButtonLook.Hover, LitFill, Color.yellow, "the highlight lights the row with the selected colour");
                 Assert.That(changes, Is.EqualTo(1));
                 Press(row);
-                AssertLook(row, StoryFlowButtonLook.Hover, LitFill, Color.yellow, "a pressed option looks as hovered");
+                AssertLook(row, StoryFlowButtonLook.Pressed, PressFill, Color.cyan, "a held option draws its pressed colours over the highlight");
+                Assert.That(changes, Is.EqualTo(2));
                 Release(row);
-                AssertLook(row, StoryFlowButtonLook.Hover, LitFill, Color.yellow, "and so after the release");
-                Assert.That(changes, Is.EqualTo(1));
+                AssertLook(row, StoryFlowButtonLook.Hover, LitFill, Color.yellow, "let go, the highlight's look");
+                Assert.That(changes, Is.EqualTo(3));
                 Unhover(row);
                 AssertLook(row, StoryFlowButtonLook.Normal, Fill, Color.white, "the highlight gone, the row is unlit");
-                Assert.That(changes, Is.EqualTo(2));
+                Assert.That(changes, Is.EqualTo(4));
                 template.PressKey(StoryFlowTemplateKey.Down);
                 AssertLook(row, StoryFlowButtonLook.Hover, LitFill, Color.yellow, "a highlight the keys gave lights the row too");
                 AssertLook(template.Rows[1], StoryFlowButtonLook.Normal, Fill, Color.white, "the others stay unlit");
-                Assert.That(changes, Is.EqualTo(3));
+                Assert.That(changes, Is.EqualTo(5));
             }
             finally
             {
