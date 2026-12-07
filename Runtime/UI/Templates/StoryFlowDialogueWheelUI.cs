@@ -20,7 +20,8 @@ namespace StoryFlow.UI.Templates
     /// away and the options are listed in its place, in rows that are copies of the <see cref="list"/>'s hidden
     /// OptionTemplate named Option1, Option2 and so on, so restyling a row means editing that row. The Line stands above
     /// the Wheel or the list, rising with the list. The base, <see cref="StoryFlowTemplateUI"/>, does the keys, the
-    /// highlight, the clicks, Back, Leave and the fades.
+    /// highlight, the clicks, Back, Leave and the fades. The ring stays up between lines: while its options are shown, the
+    /// next line's ring takes its place with no fade (<see cref="KeepsOptionsUp"/>). The list fades in on every line.
     /// </remarks>
     public class StoryFlowDialogueWheelUI : StoryFlowTemplateUI
     {
@@ -37,6 +38,7 @@ namespace StoryFlow.UI.Templates
         private IReadOnlyList<StoryFlowTemplateOptionButton> rows = Array.Empty<StoryFlowTemplateOptionButton>();
         private CanvasGroup wheelGroup;
         private bool listed;
+        private bool keptUp;
 
         protected override IReadOnlyList<Selectable> OptionControls
         {
@@ -46,6 +48,9 @@ namespace StoryFlow.UI.Templates
                 return wheel != null ? wheel.Buttons : (IReadOnlyList<Selectable>)Array.Empty<Selectable>();
             }
         }
+
+        // A ring takes the place of the ring before it; a list, or a ring after one, comes up with its fade.
+        protected override bool KeepsOptionsUp => keptUp;
 
         // The pointer's turn, and its rest still to come, keep the template unsettled.
         protected override bool Busy => wheel != null && wheel.Moving;
@@ -72,7 +77,9 @@ namespace StoryFlow.UI.Templates
             }
             optionTexts.Clear();
             foreach (var option in ButtonOptions(state)) optionTexts.Add(StoryFlowTemplateText.Collapse(option.Text));
+            bool ringBefore = !listed;
             listed = StoryFlowWheelLayout.Slots(optionTexts.Count) == null;
+            keptUp = wheel != null && ringBefore && !listed;
             rows = ShowRows(list, listed ? optionTexts : (IReadOnlyList<string>)Array.Empty<string>());
             if (list != null) list.gameObject.SetActive(listed);
             if (wheel == null) return;

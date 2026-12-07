@@ -1,7 +1,9 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using StoryFlow.Data;
 using StoryFlow.UI.Templates;
@@ -288,6 +290,131 @@ namespace StoryFlow.Tests
             for (int i = 0; i < options.Length; i++)
                 Assert.That(options[i].IsRaycastLocationValid(onLabel, null), Is.EqualTo(i == 1), "a point on OptionLabel2 takes Option" + (i + 1));
             Assert.That(options[1].label.raycastTarget, Is.True, "the label takes the pointer for its option");
+        }
+
+        // Sheet, changes since 2026-12-07, Input: an option also takes the pointer on its share of the hub, a slice from
+        // the hub's centre out to the inner arc its segment ends on, and on a band LEADER.HIT wide along its leader line and
+        // on across the gap to its label. Neither draws anything; hovering one lights the option and turns the pointer to
+        // it, and a click chooses it. The slots no option takes, the stretches and the hub outside the options' slices
+        // take nothing. The pointer goes through the template's own overlay canvas and the input module's raycast, and the
+        // shapes are the editor's, read from the wheel golden.
+        [UnityTest]
+        public IEnumerator AnOptionTakesThePointerOnItsShareOfTheHubAndAlongItsLeader()
+        {
+            var component = Start(Import("parity"), BuiltInUIStyle.DialogueWheel);
+            var ui = (StoryFlowDialogueWheelUI)component.DialogueUI;
+            var input = UseScriptedLegacyInput();
+            input.Position = Vector2.one;
+            yield return WaitSettled(ui);
+            Assert.That(ui.PressKey(StoryFlowTemplateKey.Space), Is.True);
+            yield return WaitSettled(ui);
+            Assert.That(ui.PressKey(StoryFlowTemplateKey.Space), Is.True);
+            yield return WaitSettled(ui);
+            Assert.That(NodeOf(component), Is.EqualTo(Options3));
+            var wheel = ui.wheel;
+            var stage = StageOf(ui);
+
+            var none = new[]
+            {
+                ("left-middle's share of the hub, a slot no option takes", InHub("left-middle")),
+                ("left-middle's leader band", OnLeader("left-middle")),
+                ("the top stretch", InSection(GoldenShape("stretches", "top"))),
+                ("the bottom stretch", InSection(GoldenShape("stretches", "bottom"))),
+                ("the hub below its centre, between the options' slices", HubCentre() + new Vector2(0f, 30f)),
+                ("beside right-middle's leader band", OnLeader("right-middle") + new Vector2(0f, 14f)),
+            };
+            foreach (var (where, point) in none)
+            {
+                yield return ClickAt(input, OnScreen(wheel, point));
+                Assert.That(Events.currentSelectedGameObject, Is.EqualTo(stage), where + " highlights nothing");
+                Assert.That(NodeOf(component), Is.EqualTo(Options3), where + " chooses nothing");
+            }
+
+            var three = StoryFlowWheelLayout.Slots(3);
+            for (int i = 0; i < three.Length; i++)
+            {
+                var option = Shown(ui, "Option" + (i + 1));
+                var places = new[]
+                {
+                    ("its share of the hub", InHub(three[i])),
+                    ("its leader line", OnLeader(three[i])),
+                    ("the gap between its leader's end and its label", BeforeLabel(three[i])),
+                };
+                foreach (var (where, point) in places)
+                {
+                    yield return PointerTo(input, OnScreen(wheel, point));
+                    Assert.That(Events.currentSelectedGameObject, Is.EqualTo(option.gameObject), "Option" + (i + 1) + " takes the pointer on " + where);
+                    AssertColor(wheel.options[i].label.color, wheel.hoverText, 0.5f / 255f, "Option" + (i + 1) + "'s label lights from " + where);
+                }
+                yield return WaitSettled(ui);
+                Assert.That(wheel.PointerAngle, Is.EqualTo(StoryFlowWheelLayout.SlotAngle(three[i])).Within(0.001f), "the pointer turns to Option" + (i + 1));
+                Assert.That(wheel.PointerSlide, Is.EqualTo(1f));
+                Assert.That(Colours(wheel), Has.Member((Color32)wheel.hoverFill), "Option" + (i + 1) + "'s segment wears the hover fill");
+            }
+
+            yield return ClickAt(input, OnScreen(wheel, OnLeader("right-top")));
+            Assert.That(NodeOf(component), Is.EqualTo(Options6), "a click on Option1's leader line chooses it");
+            yield return WaitSettled(ui);
+            var six = StoryFlowWheelLayout.Slots(6);
+            for (int i = 0; i < six.Length; i++)
+            {
+                var option = Shown(ui, "Option" + (i + 1)).gameObject;
+                yield return PointerTo(input, OnScreen(wheel, InHub(six[i])));
+                Assert.That(Events.currentSelectedGameObject, Is.EqualTo(option), "of six, Option" + (i + 1) + " takes its share of the hub");
+                yield return PointerTo(input, OnScreen(wheel, OnLeader(six[i])));
+                Assert.That(Events.currentSelectedGameObject, Is.EqualTo(option), "of six, Option" + (i + 1) + " takes its leader line");
+            }
+            yield return ClickAt(input, OnScreen(wheel, InHub("right-top")));
+            Assert.That(NodeOf(component), Is.EqualTo(Last), "a click on Option1's share of the hub chooses it");
+            Assert.That(LastReply(component), Is.EqualTo("Stay here."));
+        }
+
+        // Sheet, changes since 2026-12-07, Held between lines: while a wheel's options are shown, the next line's wheel
+        // takes its place at full strength with no fade and takes a choice at once. The fade plays only as a wheel comes
+        // up: the first line with options and after a line with none. The list of seven options or more fades in on every
+        // line, as does a wheel after it.
+        [UnityTest]
+        public IEnumerator TheWheelStaysUpBetweenLinesAndFadesInOnlyAsItComesUp()
+        {
+            var (component, ui) = Staged(1920f);
+            var options = Find(ui, "Options").GetComponent<CanvasGroup>();
+            var stage = Find(ui, "Stage");
+            yield return WaitSettled(ui);
+            Click(stage);
+            yield return WaitSettled(ui);
+            Click(stage);
+            Assert.That(NodeOf(component), Is.EqualTo(Options3));
+            Assert.That(options.alpha, Is.EqualTo(0f), "the first wheel fades in as it comes up");
+            yield return WaitSettled(ui);
+
+            Click(Shown(ui, "Option1"));
+            Assert.That(NodeOf(component), Is.EqualTo(Options6));
+            Assert.That(options.alpha, Is.EqualTo(1f), "the next line's wheel takes its place at full strength");
+            Assert.That(Drawn(Shown(ui, "Option6")), Is.True);
+            Hover(Shown(ui, "Option1"));
+            Assert.That(ui.PressKey(StoryFlowTemplateKey.Enter), Is.True, "and takes a choice as it shows");
+            Assert.That(NodeOf(component), Is.EqualTo(Last));
+            yield return WaitSettled(ui);
+
+            Click(ui.backButton);
+            Assert.That(NodeOf(component), Is.EqualTo(Options6));
+            Assert.That(options.alpha, Is.EqualTo(0f), "after a line with no options the wheel fades in");
+            yield return WaitSettled(ui);
+
+            var seven = Enumerable.Range(1, 7).Select(i => "Option " + i + ".").ToArray();
+            NewLine(component, ui, Said("Pick.", null, seven));
+            Assert.That(ui.wheel.gameObject.activeInHierarchy, Is.False, "seven options are listed");
+            Assert.That(options.alpha, Is.EqualTo(0f), "the list fades in after the wheel");
+            yield return WaitSettled(ui);
+            NewLine(component, ui, Said("Pick.", null, seven.Append("Option 8.").ToArray()));
+            Assert.That(options.alpha, Is.EqualTo(0f), "and on every line");
+            yield return WaitSettled(ui);
+            NewLine(component, ui, Said("Pick.", null, "A.", "B."));
+            Assert.That(ui.wheel.gameObject.activeInHierarchy, Is.True);
+            Assert.That(options.alpha, Is.EqualTo(0f), "a wheel after the list comes up with its fade");
+            yield return WaitSettled(ui);
+            NewLine(component, ui, Said("Pick.", null, "C.", "D.", "E."));
+            Assert.That(options.alpha, Is.EqualTo(1f), "and the next stays up");
         }
 
         // One to six options take the slots runtime-layout.js gives them; from seven they are listed in the Wheel's place.
@@ -583,6 +710,50 @@ namespace StoryFlow.Tests
             Stage(ui, widthDu);
             return (component, ui);
         }
+
+        // The wheel golden's case for the prefab's Wheel: 1100 x 320, labels 16 after their leaders.
+        private static readonly System.Lazy<JObject> GoldenWheel = new System.Lazy<JObject>(() =>
+            ((JArray)JObject.Parse(File.ReadAllText(Path.Combine(Directory.GetCurrentDirectory(), "TemplateFixtures", "wheel-golden.json")))["cases"])
+            .Cast<JObject>()
+            .Single(c => (float)c["size"][0] == 1100f && (float)c["size"][1] == 320f && (float)c["gap"] == 16f)
+            .Value<JObject>("geometry"));
+
+        // A shape of the golden's geometry, its points placed on the Wheel: a stretch, or with part, one of a slot's.
+        private static Vector2[] GoldenShape(string group, string name, string part = null)
+        {
+            var shape = GoldenWheel.Value[group][name];
+            if (part != null) shape = shape[part];
+            var box = shape["box"];
+            return shape["points"].Select(p => new Vector2((float)p[0] + (float)box[0], (float)p[1] + (float)box[1])).ToArray();
+        }
+
+        // The hub's centre: the first point of every slot's share of the hub.
+        private static Vector2 HubCentre() => GoldenShape("slots", "right-middle", "hubHit")[0];
+
+        // A point well inside slot's share of the hub: 0.6 of the way from the hub's centre to the middle of its arc.
+        private static Vector2 InHub(string slot)
+        {
+            var hub = GoldenShape("slots", slot, "hubHit");
+            return Vector2.Lerp(hub[0], (hub[4] + hub[5]) / 2f, 0.6f);
+        }
+
+        // The bend of slot's leader band, on its leader line.
+        private static Vector2 OnLeader(string slot)
+        {
+            var band = GoldenShape("slots", slot, "leaderHit");
+            return (band[1] + band[4]) / 2f;
+        }
+
+        // A point of slot's leader band 3 du before its label, past the line's drawn end.
+        private static Vector2 BeforeLabel(string slot)
+        {
+            var band = GoldenShape("slots", slot, "leaderHit");
+            float side = slot.StartsWith("right-") ? 1f : -1f;
+            return (band[2] + band[3]) / 2f - new Vector2(3f * side, 0f);
+        }
+
+        // The middle of a section, halfway across it between its outer arc's fourth point and the inner arc's.
+        private static Vector2 InSection(Vector2[] outline) => (outline[3] + outline[outline.Length - 1 - 3]) / 2f;
 
         // The text of each label on the ring, Option1 first.
         private static List<string> Labels(StoryFlowDialogueWheelUI ui)

@@ -26,7 +26,8 @@ namespace StoryFlow.UI.Templates
     /// state. Their defaults are StoryFlow Editor's, so a wheel saved before they were added draws them too.</para>
     /// <para>Each option is the Option1 to Option6 child in <see cref="options"/>: a <see cref="StoryFlowWheelOption"/>
     /// placed at its segment's box with the option's <see cref="StoryFlowTemplateOptionButton"/>, and its label as a
-    /// child, placed at the label's anchor. An option's segment, leader and label wear the colours of its button's
+    /// child, placed at the label's anchor. Besides its segment and its label, the option takes the pointer on its share of
+    /// the hub and on a band along its leader line, which draw nothing. An option's segment, leader and label wear the colours of its button's
     /// <see cref="StoryFlowTemplateOptionButton.Look"/>: the highlighted option looks hovered.</para>
     /// <para>The pointer follows the highlight. From rest it slides out of the hub to the highlighted option; out already,
     /// it turns there the short way round; both take TURN_MS on the template's options curve. From rest onto another
@@ -324,7 +325,7 @@ namespace StoryFlow.UI.Templates
             return geometry;
         }
 
-        // Places each option at its segment's box with its outline, and its label at its anchor: a right label left
+        // Places each option at its segment's box with its shapes, and its label at its anchor: a right label left
         // aligned from its x, a left one right aligned up to its end, each centred on its y. With always, even when the
         // size is what it was.
         private void Arrange(bool always)
@@ -342,7 +343,7 @@ namespace StoryFlow.UI.Templates
                 box.anchorMin = box.anchorMax = box.pivot = new Vector2(0f, 1f);
                 box.anchoredPosition = new Vector2(part.Box.x, -part.Box.y);
                 box.sizeDelta = part.Box.size;
-                option.SetOutline(part.Points);
+                option.Place(part);
                 var label = option.label;
                 if (label == null) continue;
                 label.alignment = part.Label.Align == "left" ? TextAlignmentOptions.Left : TextAlignmentOptions.Right;

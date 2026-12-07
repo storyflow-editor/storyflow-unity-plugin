@@ -172,6 +172,38 @@ namespace StoryFlow.Tests
             check.Pass();
         }
 
+        // The shapes that take the pointer, as runtime-layout.js builds them: a slot's share of the hub is the hub's centre
+        // and then the inner arc its segment ends on, first angle to last, so the two make one wedge; its leader's band
+        // runs from the leader's start to its label's edge, LEADER.HIT wide about the line.
+        [Test]
+        public void EachSlotsShareOfTheHubMeetsItsSegmentAndItsBandReachesItsLabel()
+        {
+            var g = Layout.Compute(1100f, 320f, 16f);
+            const int n = Layout.WHEEL.ARC_POINTS;
+            foreach (var slot in Layout.Slots(6))
+            {
+                var part = g.Slots[slot];
+                var hub = Layout.Placed(part.HubHit);
+                Assert.That(hub, Has.Length.EqualTo(n + 1), slot);
+                Assert.That(hub[0].x, Is.EqualTo(g.Cx).Within(0.002f), slot + ": from the hub's centre");
+                Assert.That(hub[0].y, Is.EqualTo(g.Hy).Within(0.002f), slot);
+                var inner = Layout.Placed(part).Skip(n).Reverse().ToArray();
+                for (int i = 0; i < n; i++)
+                {
+                    Assert.That(hub[i + 1].x, Is.EqualTo(inner[i].x).Within(0.002f), slot + ": along the segment's inner arc");
+                    Assert.That(hub[i + 1].y, Is.EqualTo(inner[i].y).Within(0.002f), slot);
+                }
+                var band = Layout.Placed(part.LeaderHit);
+                var line = Layout.Placed(part.Leader);
+                bool right = slot.StartsWith("right-", StringComparison.Ordinal);
+                float labelEdge = right ? part.Label.X : part.Label.X + part.Label.Width;
+                Assert.That(band[2].x, Is.EqualTo(labelEdge).Within(0.002f), slot + ": the band ends at its label");
+                Assert.That(band[3].x, Is.EqualTo(labelEdge).Within(0.002f), slot);
+                Assert.That(Mathf.Abs(band[3].y - band[2].y), Is.EqualTo((float)Layout.WHEEL.LEADER.HIT).Within(0.002f), slot + ": LEADER.HIT wide");
+                Assert.That(Vector2.Distance((band[0] + band[5]) / 2f, (line[0] + line[5]) / 2f), Is.LessThan(0.002f), slot + ": from the leader's start");
+            }
+        }
+
         [Test]
         public void HubRectRoundsANegativeHalfUpAsMathRoundDoes()
         {
@@ -252,6 +284,8 @@ namespace StoryFlow.Tests
             };
             json["leader"] = ShapeJson(part.Leader);
             json["edge"] = ShapeJson(part.Edge);
+            json["hubHit"] = ShapeJson(part.HubHit);
+            json["leaderHit"] = ShapeJson(part.LeaderHit);
             return json;
         }
 

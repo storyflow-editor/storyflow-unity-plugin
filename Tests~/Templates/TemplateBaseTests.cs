@@ -507,6 +507,70 @@ namespace StoryFlow.Tests
             template.revealing = false;
         }
 
+        // Options a template keeps up between lines: when a new line's options come while the last line's are shown, they
+        // take their place at full strength, with no fade, and take input at once. The fade plays only as options come
+        // up: after a line with none, after options still waiting for their line's reveal, or for a template that
+        // doesn't keep them up. Kept up options a reveal holds back show at once when it ends.
+        [UnityTest]
+        public IEnumerator KeptUpOptionsTakeTheLastLinesPlaceWithNoFade()
+        {
+            var template = Build();
+            template.keepsUp = true;
+            var component = Start(Import("parity"), BuiltInUIStyle.None, template);
+            var options = template.OptionsGroup;
+            yield return WaitSettled(template);
+
+            NewLine(component, template, Said("One.", null, "A.", "B."));
+            Assert.That(options.alpha, Is.EqualTo(0f), "the first options fade in as they come up");
+            Assert.That(template.TakesOptions, Is.False);
+            yield return WaitSettled(template);
+
+            NewLine(component, template, Said("Two.", null, "C.", "D.", "E."));
+            Assert.That(template.Rows.Count, Is.EqualTo(3));
+            Assert.That(options.alpha, Is.EqualTo(1f), "the next line's options take their place at full strength");
+            Assert.That(template.TakesOptions, Is.True, "and take input at once");
+            Assert.That(template.LineGroup.alpha, Is.LessThan(1f), "while the Line still fades in");
+            yield return WaitSettled(template);
+
+            // Held for a reveal, they show at once when it ends.
+            template.revealing = true;
+            NewLine(component, template, Said("Three.", null, "F."));
+            Assert.That(options.alpha, Is.EqualTo(0f), "options kept up still wait for their line's reveal");
+            Assert.That(options.blocksRaycasts, Is.False);
+            Assert.That(template.TakesOptions, Is.False);
+            Assert.That(template.PressKey(StoryFlowTemplateKey.Space), Is.True, "Space completes the reveal");
+            Assert.That(options.alpha, Is.EqualTo(1f), "and they show at once");
+            Assert.That(options.blocksRaycasts, Is.True);
+            Assert.That(template.TakesOptions, Is.True);
+            yield return WaitSettled(template);
+
+            // Options whose line was left before its reveal were never up: the next line's fade in.
+            template.revealing = true;
+            NewLine(component, template, Said("Four.", null, "G."));
+            template.revealing = false;
+            NewLine(component, template, Said("Five.", null, "H."));
+            Assert.That(options.alpha, Is.EqualTo(0f), "after options that never showed, the next fade in");
+            Assert.That(template.TakesOptions, Is.False);
+            yield return WaitSettled(template);
+
+            // A line with none takes them down.
+            NewLine(component, template, Said("Six."));
+            yield return WaitSettled(template);
+            NewLine(component, template, Said("Seven.", null, "I."));
+            Assert.That(options.alpha, Is.EqualTo(0f), "after a line with no options, the next fade in");
+            yield return WaitSettled(template);
+
+            // An Update of the line on screen never fades, kept up or not.
+            template.HandleDialogueUpdated(Said("Seven.", null, "I.", "J."));
+            Assert.That(options.alpha, Is.EqualTo(1f));
+
+            // A template that doesn't keep its options up fades them in on every line.
+            template.keepsUp = false;
+            NewLine(component, template, Said("Eight.", null, "K."));
+            Assert.That(options.alpha, Is.EqualTo(0f), "options not kept up fade in on every line");
+            yield return WaitSettled(template);
+        }
+
         // ---------------------------------------------------------------------------------------------------------
         // Bindings, the log and fades
         // ---------------------------------------------------------------------------------------------------------
@@ -1319,6 +1383,7 @@ namespace StoryFlow.Tests
         public Transform optionsList;
         public bool busy;
         public bool revealing;
+        public bool keepsUp;
         public int Completed;
         public bool overScrollable;
         public Func<int, string, string> format;
@@ -1339,6 +1404,7 @@ namespace StoryFlow.Tests
         protected override IReadOnlyList<Selectable> OptionControls => rows;
         protected override bool Busy => busy;
         protected override bool Revealing => revealing;
+        protected override bool KeepsOptionsUp => keepsUp;
 
         protected override void CompleteReveal()
         {

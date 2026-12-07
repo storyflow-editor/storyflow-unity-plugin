@@ -32,8 +32,9 @@ namespace StoryFlow.UI.Templates
     /// <para><b>Showing.</b> The template is hidden (<see cref="frame"/> at alpha 0, taking no clicks) until a dialogue
     /// starts, stays clear for <see cref="fadeInDelay"/>, then fades in over <see cref="fadeInDuration"/>. It hides at
     /// once when the dialogue ends. Each new or restored line fades the Line in over <see cref="lineFade"/> and the options
-    /// over <see cref="optionsFade"/>; an update of the line on screen never fades again. Fades run in Update on unscaled
-    /// time. The Stage is stretched over the canvas, whose CanvasScaler sizes it.</para>
+    /// over <see cref="optionsFade"/>; an update of the line on screen never fades again. A template that keeps its
+    /// options up (<see cref="KeepsOptionsUp"/>) fades them only as they come up: while the last line's options are
+    /// shown, the next line's take their place at full strength. Fades run in Update on unscaled time. The Stage is stretched over the canvas, whose CanvasScaler sizes it.</para>
     /// <para><b>Back and Leave.</b> The base binds Back and keeps its interactable state; the template hides Back, keeping
     /// its space, in each LateUpdate while Back is not interactable. Leave and Escape end the dialogue. Back and Leave
     /// are never selected.</para>
@@ -121,8 +122,11 @@ namespace StoryFlow.UI.Templates
         private bool selectionToTake;
         private bool logDirty;
         private bool rowsReported;
-        // The options of the line on screen wait for its reveal.
+        // The options of the line on screen wait for its reveal, and show at once when it ends rather than fade in.
         private bool optionsHeld;
+        private bool optionsKeptUp;
+        // Whether the line on screen shows options.
+        private bool shownHasOptions;
         // The option the pointer entered or first moved over since the line showed.
         private Selectable pointerRow;
         private StoryFlowComponent logComponent;
@@ -175,6 +179,12 @@ namespace StoryFlow.UI.Templates
         /// on does this while <see cref="Revealing"/>, in place of going on.
         /// </summary>
         protected virtual void CompleteReveal() { }
+
+        /// <summary>
+        /// Whether the options of the line just shown take the place of the last line's at full strength, with no fade,
+        /// when the last line's options were shown. Read after <see cref="ShowState"/> for a new or restored line.
+        /// </summary>
+        protected virtual bool KeepsOptionsUp => false;
 
         // =====================================================================
         // Public
@@ -393,7 +403,10 @@ namespace StoryFlow.UI.Templates
 
         private void Present(StoryFlowDialogueState state, StoryFlowTemplateShow how)
         {
+            // The last line's options were up: shown, not waiting for its reveal.
+            bool optionsWereUp = shown != null && shownHasOptions && !optionsHeld;
             shown = state;
+            shownHasOptions = ButtonOptions(state).Count > 0;
             shownSerial = storyFlowComponent.DialogueEntrySerial;
             bool fresh = how != StoryFlowTemplateShow.Update;
             if (fresh)
@@ -416,14 +429,16 @@ namespace StoryFlow.UI.Templates
             if (!fresh)
             {
                 // Options an Update brings in while the line reveals itself wait for the reveal too.
-                if (Revealing && ButtonOptions(state).Count > 0) HoldOptions();
+                if (Revealing && shownHasOptions) HoldOptions(optionsHeld && optionsKeptUp);
                 Rehighlight();
                 return;
             }
             FadeIn(lineGroup, lineFade, lineCurve);
             ReleaseOptions();
-            if (ButtonOptions(state).Count == 0) FinishFade(optionsGroup);
-            else if (Revealing) HoldOptions();
+            bool keptUp = optionsWereUp && KeepsOptionsUp;
+            if (!shownHasOptions) FinishFade(optionsGroup);
+            else if (Revealing) HoldOptions(keptUp);
+            else if (keptUp) ShowOptionsNow();
             else FadeIn(optionsGroup, optionsFade, optionsCurve);
         }
 
@@ -472,15 +487,18 @@ namespace StoryFlow.UI.Templates
         }
 
         /// <summary>
-        /// The line's reveal is over: the options it held back fade in over <see cref="optionsFade"/>. Does nothing
-        /// when no options wait.
+        /// The line's reveal is over: the options it held back fade in over <see cref="optionsFade"/>, or show at once
+        /// when they take the place of options that were up (<see cref="KeepsOptionsUp"/>). Does nothing when no
+        /// options wait.
         /// </summary>
         protected void RevealOptions()
         {
             if (!optionsHeld) return;
             optionsHeld = false;
             optionsGroup.blocksRaycasts = true;
-            FadeIn(optionsGroup, optionsFade, optionsCurve);
+            if (optionsKeptUp) ShowOptionsNow();
+            else FadeIn(optionsGroup, optionsFade, optionsCurve);
+            optionsKeptUp = false;
         }
 
         /// <summary>Ends the dialogue.</summary>
@@ -1030,12 +1048,14 @@ namespace StoryFlow.UI.Templates
             }
         }
 
-        // The options wait for the line's reveal: clear, letting clicks through to the Stage.
-        private void HoldOptions()
+        // The options wait for the line's reveal: clear, letting clicks through to the Stage. Kept up, they show at once
+        // when it ends.
+        private void HoldOptions(bool keptUp)
         {
             if (optionsGroup == null) return;
             StopFade(optionsGroup);
             optionsHeld = true;
+            optionsKeptUp = keptUp;
             optionsGroup.alpha = 0f;
             optionsGroup.blocksRaycasts = false;
         }
@@ -1045,8 +1065,17 @@ namespace StoryFlow.UI.Templates
         {
             if (!optionsHeld) return;
             optionsHeld = false;
+            optionsKeptUp = false;
             optionsGroup.alpha = 1f;
             optionsGroup.blocksRaycasts = true;
+        }
+
+        // The options at full strength at once, with no fade.
+        private void ShowOptionsNow()
+        {
+            if (optionsGroup == null) return;
+            StopFade(optionsGroup);
+            optionsGroup.alpha = 1f;
         }
 
         // Ends every fade where it was going.

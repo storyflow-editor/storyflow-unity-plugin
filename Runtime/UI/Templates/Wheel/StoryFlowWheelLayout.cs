@@ -47,7 +47,8 @@ namespace StoryFlow.UI.Templates
             /// <summary>
             /// A leader line is WIDTH wide. It starts GAP outer radii outside its segment's middle (0: on the ring's
             /// edge, meeting the outer rim), slants to its label's height REACH outer radii beyond the ring's side, then
-            /// runs level for TAIL outer radii.
+            /// runs level for TAIL outer radii. A band HIT wide along it, on across the gap to its label, takes the
+            /// pointer for its option (<see cref="WheelPart.LeaderHit"/>): the line is too thin to aim at.
             /// </summary>
             public static class LEADER
             {
@@ -55,6 +56,7 @@ namespace StoryFlow.UI.Templates
                 public const double GAP = 0;
                 public const double REACH = 0.4;
                 public const double TAIL = 0.12;
+                public const double HIT = 16;
             }
 
             /// <summary>
@@ -160,8 +162,8 @@ namespace StoryFlow.UI.Templates
         /// <summary>
         /// The wheel in a widget of <paramref name="width"/> by <paramref name="height"/>, its labels
         /// <paramref name="gap"/> after their leader lines: the ring's centre (Cx, Cy), the raised hub's centre's y (Hy)
-        /// and the two radii, each slot's segment with its label, its leader line and that line's dark edge by slot name,
-        /// and the top and bottom stretches.
+        /// and the two radii, each slot's segment with its label, its leader line, that line's dark edge and the two
+        /// shapes that take the pointer for its option by slot name, and the top and bottom stretches.
         /// </summary>
         public static WheelGeometry Compute(float width, float height, float gap)
         {
@@ -193,7 +195,13 @@ namespace StoryFlow.UI.Templates
                 var leader = Leader(start, bend, end, side, WHEEL.LEADER.WIDTH / 2);
                 // The edge: the same line EDGE.WIDTH wider on each side and EDGE.WIDTH longer at its end.
                 var edgeShape = Leader(start, bend, (end.X + side * WHEEL.EDGE.WIDTH, end.Y), side, WHEEL.LEADER.WIDTH / 2 + WHEEL.EDGE.WIDTH);
-                slots[slot] = new WheelPart(section.Box, section.Points, label, leader, edgeShape);
+                // The two shapes that take the pointer: the slot's share of the hub, from the hub's centre out along the
+                // inner arc the segment ends on, and a band LEADER.HIT wide along the leader, on to the label's edge.
+                var hubOutline = new List<(double X, double Y)> { (Px3(cx), Px3(hy)) };
+                Arc(hubOutline, cx, hy, inner, angles.From + WHEEL.GAP_DEG / 2, angles.To - WHEEL.GAP_DEG / 2);
+                var hubHit = Shape(hubOutline);
+                var leaderHit = Leader(start, bend, (edge, end.Y), side, WHEEL.LEADER.HIT / 2);
+                slots[slot] = new WheelPart(section.Box, section.Points, label, leader, edgeShape, hubHit, leaderHit);
             }
             var stretches = new Dictionary<string, WheelShape>
             {
@@ -344,8 +352,9 @@ namespace StoryFlow.UI.Templates
         }
 
         /// <summary>
-        /// <paramref name="shape"/>'s outline on the widget, a slot's segment, a stretch, a leader line or its edge: its
-        /// points moved to its box's place, as the runtime places the shape at its box and clips it to its outline.
+        /// <paramref name="shape"/>'s outline on the widget, a slot's segment, a stretch, a leader line, its edge or a shape
+        /// taking the pointer: its points moved to its box's place, as the runtime places the shape at its box and clips
+        /// it to its outline.
         /// </summary>
         public static Vector2[] Placed(WheelShape shape) => shape.Points.Select(p => p + shape.Box.position).ToArray();
 
@@ -513,15 +522,19 @@ namespace StoryFlow.UI.Templates
 
         /// <summary>
         /// A slot's segment, along the outer arc about the ring's centre and back along the inner one about the hub's,
-        /// with its label, the leader line from the segment to the label and that line's dark edge.
+        /// with its label, the leader line from the segment to the label, that line's dark edge and the two shapes that
+        /// draw nothing and take the pointer for the slot's option.
         /// </summary>
         public sealed class WheelPart : WheelShape
         {
-            public WheelPart(Rect box, Vector2[] points, WheelLabel label, WheelShape leader, WheelShape edge) : base(box, points)
+            public WheelPart(Rect box, Vector2[] points, WheelLabel label, WheelShape leader, WheelShape edge,
+                WheelShape hubHit, WheelShape leaderHit) : base(box, points)
             {
                 Label = label;
                 Leader = leader;
                 Edge = edge;
+                HubHit = hubHit;
+                LeaderHit = leaderHit;
             }
 
             public WheelLabel Label { get; }
@@ -533,6 +546,19 @@ namespace StoryFlow.UI.Templates
             /// at its end, from the same start and bend.
             /// </summary>
             public WheelShape Edge { get; }
+
+            /// <summary>
+            /// The slot's share of the hub, taking the pointer for its option: the hub's centre (Cx, Hy), then the
+            /// ARC_POINTS points of the inner arc about it over the slot's angles less half the gap at each end, first
+            /// angle to last. It and the segment make one wedge from the hub's centre to the ring's outer edge.
+            /// </summary>
+            public WheelShape HubHit { get; }
+
+            /// <summary>
+            /// A band LEADER.HIT wide along the leader line, from the same start and bend, running on across the gap to
+            /// the label's edge, taking the pointer for the slot's option.
+            /// </summary>
+            public WheelShape LeaderHit { get; }
         }
 
         /// <summary>

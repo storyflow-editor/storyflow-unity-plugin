@@ -292,10 +292,13 @@ namespace StoryFlow.Tests
             public override bool mousePresent => true;
             public override Vector2 mousePosition => Position;
             public override Vector2 mouseScrollDelta => Wheel;
-            public override bool GetMouseButton(int button) => false;
-            public override bool GetMouseButtonDown(int button) => false;
-            public override bool GetMouseButtonUp(int button) => false;
+            public override bool GetMouseButton(int button) => button == 0 && Held;
+            public override bool GetMouseButtonDown(int button) => button == 0 && Pressed;
+            public override bool GetMouseButtonUp(int button) => button == 0 && Released;
             public override int touchCount => 0;
+
+            /// <summary>The left button: held down, gone down this frame and come up this frame.</summary>
+            public bool Held, Pressed, Released;
 
             /// <summary>The Horizontal and Vertical axes, as a gamepad's stick or D-pad drives them.</summary>
             public Vector2 Axis;
@@ -317,6 +320,46 @@ namespace StoryFlow.Tests
             yield return null;
             input.Down.Remove(button);
             yield return null;
+        }
+
+        /// <summary>
+        /// <paramref name="input"/>'s pointer moved to <paramref name="screen"/>, then two frames for the input module to
+        /// raycast there and send the exit, the enter and the move.
+        /// </summary>
+        protected static IEnumerator PointerTo(ScriptedInput input, Vector2 screen)
+        {
+            input.Position = screen;
+            yield return null;
+            yield return null;
+        }
+
+        /// <summary>
+        /// A left click of <paramref name="input"/>'s mouse at <paramref name="screen"/>: the pointer moves there, the
+        /// button goes down one frame and comes up the next, so the input module sends the down, the up and the click to
+        /// what its raycast finds there.
+        /// </summary>
+        protected static IEnumerator ClickAt(ScriptedInput input, Vector2 screen)
+        {
+            yield return PointerTo(input, screen);
+            input.Pressed = input.Held = true;
+            yield return null;
+            input.Pressed = input.Held = false;
+            input.Released = true;
+            yield return null;
+            input.Released = false;
+            yield return null;
+        }
+
+        /// <summary>
+        /// <paramref name="state"/> shown on <paramref name="template"/> as a new line of <paramref name="component"/>'s:
+        /// the component's entry serial moves on, as entering a dialogue node moves it, so the template takes the state as
+        /// New rather than as an Update of the line on screen.
+        /// </summary>
+        protected static void NewLine(StoryFlowComponent component, StoryFlowDialogueUI template, StoryFlowDialogueState state)
+        {
+            typeof(StoryFlowComponent).GetProperty("DialogueEntrySerial").GetSetMethod(true)
+                .Invoke(component, new object[] { component.DialogueEntrySerial + 1 });
+            template.HandleDialogueUpdated(state);
         }
 
         /// <summary>
