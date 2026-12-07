@@ -37,11 +37,13 @@ namespace StoryFlow.Tests
             "Option1", "Option2", "Option3", "Option4", "Option5", "Option6", "Continue", "Back", "Leave",
         };
 
-        // The sheet's section 6 at 1920x1080, with Leave at [W - 80, 856] (E7).
-        private static readonly float[] TextBox = { 0, 780, 1920, 300 };
-        private static readonly float[] Line = { 48, 808, 1768, 244 };
-        private static readonly float[] Back = { 1840, 808, 32, 32 };
-        private static readonly float[] Leave = { 1840, 856, 32, 32 };
+        // StoryFlow Editor's capture at 1920x1080: the box at least 300 tall along the bottom, padded 28 by 48, the Line
+        // one 34 line at its top and the options' 900 column 14 under it, rows 40 tall and 4 apart; the box grows upward
+        // past 300, with the plate on its top edge, Back at the top of its right column with Leave under it (E7) and the
+        // Continue at the column's bottom.
+        private const float BoxHeight = 300f;
+        private const float LineHeight = 34f;
+        private const float RowsTop = 14f;
         private static readonly float[] Continue = { 1840, 1020, 32, 32 };
         private const float PlateHeight = 44.004f;
         private const float MaraPlate = 101f;
@@ -63,19 +65,27 @@ namespace StoryFlow.Tests
         }
 
         // A parity state's parts on the 1920 stage: the TextBox, the Line and Leave; the plate plate du wide when the
-        // line has a speaker; Back when back; rows option rows 40 tall and 5 apart whose bottom is at y 734 or, with
-        // none, the Continue.
+        // line has a speaker; Back when back; rows option rows 40 tall and 4 apart in the box under the Line or, with
+        // none, the Continue. Six rows grow the box to 364.
         private static Dictionary<string, float[]> State(float plate, int rows, bool back)
         {
-            var parts = new Dictionary<string, float[]> { ["TextBox"] = TextBox, ["Line"] = Line, ["Leave"] = Leave };
-            if (plate > 0f) parts["Speaker"] = new[] { 48f, 758f, plate, PlateHeight };
-            if (back) parts["Back"] = Back;
+            float list = rows > 0 ? 44f * rows - 4f : 0f;
+            float height = Mathf.Max(BoxHeight, 56f + LineHeight + (rows > 0 ? RowsTop + list : 0f));
+            float top = 1080f - height;
+            var parts = new Dictionary<string, float[]>
+            {
+                ["TextBox"] = new[] { 0f, top, 1920f, height },
+                ["Line"] = new[] { 48f, top + 28f, 1768f, LineHeight },
+                ["Leave"] = new[] { 1840f, top + 76f, 32f, 32f },
+            };
+            if (plate > 0f) parts["Speaker"] = new[] { 48f, top - 22f, plate, PlateHeight };
+            if (back) parts["Back"] = new[] { 1840f, top + 28f, 32f, 32f };
             if (rows == 0) parts["Continue"] = Continue;
             else
             {
-                float top = 734f - (45f * rows - 5f);
-                parts["Options"] = new[] { 580f, top, 760f, 45f * rows - 5f };
-                for (int i = 0; i < rows; i++) parts["Option" + (i + 1)] = new[] { 580f, top + 45f * i, 760f, 40f };
+                float first = top + 28f + LineHeight + RowsTop;
+                parts["Options"] = new[] { 48f, first, 900f, list };
+                for (int i = 0; i < rows; i++) parts["Option" + (i + 1)] = new[] { 48f, first + 44f * i, 900f, 40f };
             }
             return parts;
         }
@@ -108,7 +118,7 @@ namespace StoryFlow.Tests
             var stage = Find(ui, "Stage");
             Assert.That(stage.GetComponent<StoryFlowTemplateStage>(), Is.Not.Null);
             Assert.That(stage.GetComponent<CanvasRenderer>(), Is.Not.Null, "the raycaster reads the Stage's CanvasRenderer");
-            foreach (var part in new[] { "Background", "Portrait", "Picture", "Options", "OptionTemplate", "TextBox", "LineArea", "Line", "Back", "Leave", "Continue", "Speaker", "SpeakerName" })
+            foreach (var part in new[] { "Background", "Portrait", "Picture", "Dock", "Options", "OptionTemplate", "TextBox", "Body", "LineArea", "Line", "Back", "Leave", "Continue", "Speaker", "SpeakerName" })
                 Assert.That(Find(stage, part), Is.Not.Null, part + " under the Stage");
             Assert.That(ui.backButton.name, Is.EqualTo("Back"));
             Assert.That(ui.leaveButton.name, Is.EqualTo("Leave"));
@@ -122,10 +132,21 @@ namespace StoryFlow.Tests
             Assert.That(ui.continueHint, Is.SameAs(Find(ui, "Continue").gameObject));
             Assert.That(Find(ui, "OptionTemplate").gameObject.activeSelf, Is.False, "the OptionTemplate is hidden");
 
-            // Paint order: the Background, the Portrait, the options, the box and the plate over the box.
-            var order = new[] { "Background", "Portrait", "Options", "TextBox", "Speaker" }.Select(part => Find(stage, part).GetSiblingIndex()).ToList();
+            // Paint order: the Background, the Portrait, then the Dock: the box and the plate over it. The options sit in
+            // the box's Body under the Line.
+            var order = new[] { "Background", "Portrait", "Dock" }.Select(part => Find(stage, part).GetSiblingIndex()).ToList();
             Assert.That(order, Is.Ordered.Ascending, "sheet 2's paint order");
             Assert.That(Find(stage, "Background").parent, Is.SameAs(stage));
+            var dock = Find(stage, "Dock");
+            Assert.That(dock.parent, Is.SameAs(stage));
+            Assert.That(Find(stage, "TextBox").parent, Is.SameAs(dock));
+            Assert.That(Find(stage, "Speaker").parent, Is.SameAs(dock));
+            Assert.That(Find(stage, "Speaker").GetSiblingIndex(), Is.GreaterThan(Find(stage, "TextBox").GetSiblingIndex()), "the plate over the box");
+            var body = Find(stage, "Body");
+            Assert.That(body.parent, Is.SameAs(Find(stage, "TextBox")), "the Body in the box");
+            Assert.That(Find(stage, "LineArea").parent, Is.SameAs(body));
+            Assert.That(Find(stage, "Options").parent, Is.SameAs(body), "the options in the box, under the Line");
+            Assert.That(Find(stage, "Options").GetSiblingIndex(), Is.GreaterThan(Find(stage, "LineArea").GetSiblingIndex()));
 
             var fitter = ui.background.GetComponent<AspectRatioFitter>();
             Assert.That(fitter.aspectMode, Is.EqualTo(AspectRatioFitter.AspectMode.EnvelopeParent), "the Background covers the frame");
@@ -144,7 +165,7 @@ namespace StoryFlow.Tests
             AssertColor(line.color, Hex("f2f4f8"), 0.5f / 255f, "the Line's text");
             Assert.That(line.richText, Is.False, "story text is never markup");
             Assert.That(line.margin.z, Is.EqualTo(4f), "4 du short of its box (sheet 7.4)");
-            Assert.That(line.overflowMode, Is.EqualTo(TextOverflowModes.Truncate), "no scrolling: lines past the box are cut (sheet 7.3)");
+            Assert.That(line.overflowMode, Is.EqualTo(TextOverflowModes.Overflow), "nothing cut: the box grows with the Line");
 
             var plate = Find(ui, "Speaker").GetComponent<Image>();
             AssertColor(plate.color, Hex("e2b04a"), 0.5f / 255f, "the gold plate");
@@ -156,18 +177,23 @@ namespace StoryFlow.Tests
 
             var row = Find(ui, "OptionTemplate").GetComponent<StoryFlowTemplateOptionButton>();
             Assert.That(row.label.font.name, Is.EqualTo("Rubik-Regular SDF"));
-            Assert.That(row.label.fontSize, Is.EqualTo(22.67f).Within(0.001f));
-            AssertColor(row.normalTextColor, Hex("fcfdfe"), 0.5f / 255f, "the rows' text");
-            AssertColor(row.disabledTextColor, Hex("fcfdfe80"), 0.5f / 255f, "a disabled row's text");
-            AssertColor(row.colors.normalColor, Hex("8291a266"), 0.5f / 255f, "a row's fill");
-            AssertColor(row.colors.highlightedColor, Hex("8291a2a6"), 0.5f / 255f, "a hovered row's fill");
-            AssertColor(row.colors.pressedColor, Hex("8291a2a6"), 0.5f / 255f, "a pressed row looks hovered (E10)");
-            AssertColor(row.colors.selectedColor, Hex("8291a2a6"), 0.5f / 255f, "the highlighted row looks hovered (sheet 7.16)");
-            AssertColor(row.colors.disabledColor, Hex("8291a233"), 0.5f / 255f, "a disabled row's fill");
-            var icon = Find(row, "Icon").GetComponent<Image>();
-            Assert.That(icon.sprite.name, Is.EqualTo("option-icon"), "E9's icon");
-            Assert.That(((RectTransform)icon.transform).sizeDelta, Is.EqualTo(new Vector2(20f, 20f)));
-            Assert.That(((RectTransform)icon.transform).anchoredPosition, Is.EqualTo(new Vector2(12f, 0f)), "at x 12, centred vertically");
+            Assert.That(row.label.fontSize, Is.EqualTo(24f).Within(0.001f));
+            Assert.That(row.label.alignment, Is.EqualTo(TextAlignmentOptions.Left), "left aligned");
+            AssertColor(row.normalTextColor, Hex("f2f4f8"), 0.5f / 255f, "the rows' text");
+            AssertColor(row.hoverTextColor, Hex("14171c"), 0.5f / 255f, "a highlighted row's text");
+            AssertColor(row.pressedTextColor, Hex("14171c"), 0.5f / 255f, "a pressed row's text");
+            AssertColor(row.disabledTextColor, Hex("f2f4f866"), 0.5f / 255f, "a disabled row's text");
+            AssertColor(row.colors.normalColor, Hex("ffffff12"), 0.5f / 255f, "a row's fill");
+            AssertColor(row.colors.highlightedColor, Hex("e2b04a"), 0.5f / 255f, "a hovered row's fill, the plate's gold");
+            AssertColor(row.colors.selectedColor, Hex("e2b04a"), 0.5f / 255f, "the highlighted row's fill");
+            AssertColor(row.colors.pressedColor, Hex("c99a3c"), 0.5f / 255f, "a pressed row's fill");
+            AssertColor(row.colors.disabledColor, Hex("ffffff08"), 0.5f / 255f, "a disabled row's fill");
+            Assert.That(Find(row, "Icon"), Is.Null, "no icon");
+            var rowStack = row.GetComponent<HorizontalLayoutGroup>();
+            Assert.That(rowStack.padding.left, Is.EqualTo(16), "16 du either side of the text");
+            Assert.That(rowStack.padding.right, Is.EqualTo(16));
+            Assert.That(row.GetComponent<LayoutElement>().minHeight, Is.EqualTo(40f), "rows 40 tall");
+            Assert.That(ui.options.GetComponent<VerticalLayoutGroup>().spacing, Is.EqualTo(4f), "4 apart");
             var go = Find(ui, "Continue").GetComponent<Image>();
             Assert.That(go.sprite.name, Is.EqualTo("continue"));
             Assert.That(go.preserveAspect, Is.True);
@@ -306,7 +332,8 @@ namespace StoryFlow.Tests
         // ---------------------------------------------------------------------------------------------------------
 
         // Review Focus 2, E13 and sheet 7.3 to 7.7: the Line shows story text as written, keeps its breaks (a CRLF as one),
-        // shows each text block on a line of its own after it, wraps at W - 156 and cuts what passes seven lines.
+        // shows each text block on a line of its own after it and wraps at W - 156. A Line past the box's 244 grows the
+        // box upward, the plate and Back with it, its bottom and the Continue staying put.
         [UnityTest]
         public IEnumerator TheLineShowsItsTextAsWrittenWithItsBreaksAndSevenLines()
         {
@@ -332,18 +359,28 @@ namespace StoryFlow.Tests
             line.ForceMeshUpdate();
             Assert.That(VisibleLines(line), Is.EqualTo(6));
 
-            var nine = Said(string.Join("\n", Enumerable.Range(1, 9).Select(i => "Line " + i)));
+            var nine = Said(string.Join("\n", Enumerable.Range(1, 9).Select(i => "Line " + i)), "Mara");
             ui.HandleDialogueUpdated(nine);
             yield return WaitSettled(ui);
             line.ForceMeshUpdate();
-            Assert.That(VisibleLines(line), Is.EqualTo(7), "a 9-line text shows 7");
-            Assert.That(LastVisibleText(line), Does.EndWith("Line 7"), "the first seven");
+            Assert.That(VisibleLines(line), Is.EqualTo(9), "a 9-line text shows all 9");
+            Assert.That(LastVisibleText(line), Does.EndWith("Line 9"));
+            var grown = RectOf(Find(ui, "TextBox"));
+            var lineRect = RectOf(line);
+            Assert.That(lineRect[3], Is.GreaterThan(244f), "nine lines pass the box's 244");
+            AssertNear(grown, new[] { 0f, 1080f - (56f + lineRect[3]), 1920f, 56f + lineRect[3] }, 1f, "the box grows upward around the Line");
+            AssertNear(lineRect, new[] { 48f, grown[1] + 28f, 1768f, lineRect[3] }, 1f, "the Line at the box's top");
+            AssertNear(RectOf(ui.backButton), new[] { 1840f, grown[1] + 28f, 32f, 32f }, 1f, "Back moves up with the box");
+            AssertNear(RectOf(ui.leaveButton), new[] { 1840f, grown[1] + 76f, 32f, 32f }, 1f, "and Leave under it");
+            AssertNear(RectOf(Find(ui, "Speaker")), new[] { 48f, grown[1] - 22f, MaraPlate, PlateHeight }, 4f, "the plate stays on its top edge");
+            AssertNear(RectOf(Find(ui, "Continue")), Continue, 1f, "the Continue stays at the bottom");
 
             var words = string.Join(" ", Enumerable.Repeat("Whatever you decide, decide it now.", 80));
             ui.HandleDialogueUpdated(Said(words));
             yield return WaitSettled(ui);
             line.ForceMeshUpdate();
-            Assert.That(VisibleLines(line), Is.EqualTo(7), "a long line wraps and shows seven lines");
+            Assert.That(VisibleLines(line), Is.EqualTo(line.textInfo.lineCount), "a long line wraps and shows every line");
+            Assert.That(VisibleLines(line), Is.GreaterThan(7));
             Assert.That(line.textBounds.size.x, Is.LessThanOrEqualTo(1764.01f), "it wraps at W - 156");
             Assert.That(line.textBounds.size.x, Is.GreaterThan(1600f), "and uses the width");
 
@@ -502,8 +539,9 @@ namespace StoryFlow.Tests
         // Other stages
         // ---------------------------------------------------------------------------------------------------------
 
-        // P8: on a stage narrower than the options' 760 du, the box, the plate, Back, Leave and the Continue stay where W
-        // places them, and only the option list overflows. A 1080x1920 screen is 607.5 du wide.
+        // P8: on a stage narrower than the options' 900 du, the box, the plate, Back, Leave and the Continue stay where W
+        // places them, and only the option column overflows, to the right inside the clipping box. A 1080x1920 screen is
+        // 607.5 du wide.
         [UnityTest]
         public IEnumerator ANarrowStageKeepsTheBoxAndItsButtonsWhereWPlacesThem()
         {
@@ -512,7 +550,9 @@ namespace StoryFlow.Tests
             Stage(ui, 607.5f);
             yield return WaitSettled(ui);
             AssertNear(RectOf(Find(ui, "TextBox")), new[] { 0f, 780f, 607.5f, 300f }, 0.5f, "the TextBox");
-            AssertNear(RectOf(Find(ui, "Line")), new[] { 48f, 808f, 455.5f, 244f }, 0.5f, "the Line");
+            var narrowLine = RectOf(Find(ui, "Line"));
+            AssertNear(narrowLine, new[] { 48f, 808f, 455.5f, narrowLine[3] }, 0.5f, "the Line");
+            Assert.That(narrowLine[3], Is.LessThanOrEqualTo(244f), "in the box's 300");
             AssertNear(RectOf(ui.backButton), new[] { 527.5f, 808f, 32f, 32f }, 0.5f, "Back keeps its place while hidden");
             AssertNear(RectOf(ui.leaveButton), new[] { 527.5f, 856f, 32f, 32f }, 0.5f, "Leave");
             AssertNear(RectOf(Find(ui, "Continue")), new[] { 527.5f, 1020f, 32f, 32f }, 0.5f, "the Continue");
@@ -522,7 +562,8 @@ namespace StoryFlow.Tests
             Assert.That(ui.PressKey(StoryFlowTemplateKey.Space), Is.True);
             yield return WaitSettled(ui);
             Assert.That(NodeOf(component), Is.EqualTo(Options3));
-            AssertNear(RectOf(Find(ui, "Options")), new[] { -76.25f, 604f, 760f, 130f }, 0.5f, "only the options overflow, centred");
+            var lineNow = RectOf(Find(ui, "Line"));
+            AssertNear(RectOf(Find(ui, "Options")), new[] { 48f, lineNow[1] + lineNow[3] + 14f, 900f, 128f }, 0.5f, "only the options overflow, to the right");
             AssertNear(RectOf(Find(ui, "TextBox")), new[] { 0f, 780f, 607.5f, 300f }, 0.5f, "the TextBox stays");
             AssertNear(RectOf(ui.backButton), new[] { 527.5f, 808f, 32f, 32f }, 0.5f, "and Back");
         }
@@ -585,7 +626,7 @@ namespace StoryFlow.Tests
             Assert.That(Events.currentSelectedGameObject, Is.EqualTo(Find(ui, "Option2").gameObject), "the pointer's move onto Option2 highlights it");
         }
 
-        // U17: a Linear project converts the translucent fills: the rows over black, Back and Leave over the box.
+        // U17: a Linear project converts the translucent fills: the rows, Back and Leave over the box.
         [Test]
         public void ALinearProjectMatchesTheFills()
         {
@@ -595,10 +636,10 @@ namespace StoryFlow.Tests
                 typeof(StoryFlowTemplateUI).GetMethod("MatchLinearFills", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(ui, null);
                 AssertColor(Find(ui, "TextBox").GetComponent<Image>().color, Hex("080a0ed1"), 1.5f / 255f, "the box, this dark, agrees in both spaces");
                 var row = Find(ui, "OptionTemplate").GetComponent<StoryFlowTemplateOptionButton>();
-                AssertColor(row.colors.normalColor, Hex("535b6566"), 1.5f / 255f, "a row's fill");
-                AssertColor(row.colors.highlightedColor, Hex("687481a6"), 1.5f / 255f, "a row's hover fill");
-                AssertColor(row.colors.selectedColor, Hex("687481a6"), 1.5f / 255f, "the highlighted row's fill");
-                AssertColor(row.colors.disabledColor, Hex("40464d33"), 1.5f / 255f, "a disabled row's fill");
+                AssertColor(row.colors.normalColor, Hex("5b5d6312"), 1.5f / 255f, "a row's fill over the box");
+                AssertColor(row.colors.highlightedColor, Hex("e2b04a"), 1.5f / 255f, "an opaque hover fill as it is");
+                AssertColor(row.colors.selectedColor, Hex("e2b04a"), 1.5f / 255f, "the highlighted row's fill");
+                AssertColor(row.colors.disabledColor, Hex("51535a08"), 1.5f / 255f, "a disabled row's fill over the box");
                 AssertColor(ui.backButton.colors.highlightedColor, Hex("62656a1a"), 1.5f / 255f, "Back's hover fill over the box");
                 AssertColor(ui.leaveButton.colors.highlightedColor, Hex("62656a1a"), 1.5f / 255f, "Leave's hover fill over the box");
                 Assert.That(row.targetGraphic.color.a, Is.EqualTo(1f), "a tinted Image stays opaque");

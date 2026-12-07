@@ -11,8 +11,9 @@ namespace StoryFlow.UI.Templates
     /// <summary>
     /// The Visual Novel dialogue template of StoryFlow Editor's Library: the scene's background over the whole stage, the
     /// speaker's portrait standing large at the bottom centre, a dark text box along the bottom with a gold name plate on
-    /// its top edge and the options in a centred list above the box. Back and Leave sit at the top of the box's right
-    /// column and the Continue chevron at its bottom.
+    /// its top edge, the line in it and the options in a column under the line. The box keeps its height while its
+    /// content fits and grows upward when it needs more, the plate with it. Back and Leave sit at the top of the box's
+    /// right column and the Continue chevron at its bottom.
     /// </summary>
     /// <remarks>
     /// The look lives in the StoryFlowVisualNovel prefab and this script holds behaviour only. The option rows are copies
@@ -21,7 +22,7 @@ namespace StoryFlow.UI.Templates
     /// AspectRatioFitter; it hides without one. The Portrait draws the speaker's picture contained in its square and
     /// standing on the square's bottom edge; it hides for narration and for a speaker without one. The plate hides for
     /// narration. The Line keeps the line's breaks, a CRLF as one, and shows each of its text blocks on a line of its own
-    /// after it; it cuts what passes its height. A new line types at <see cref="typeSpeed"/> characters a second, its
+    /// after it; the box grows to show all of it. A new line types at <see cref="typeSpeed"/> characters a second, its
     /// layout reserved from the start; a Stage click or Space completes it, and its options fade in only once it is
     /// typed. A line Back brings back shows at once. The Continue shows from a line's start on a line a click goes on
     /// from. The base, <see cref="StoryFlowTemplateUI"/>, does the keys, the highlight, the clicks, Back, Leave and the
