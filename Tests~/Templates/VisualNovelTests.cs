@@ -240,8 +240,8 @@ namespace StoryFlow.Tests
         // Background, Portrait and the plate
         // ---------------------------------------------------------------------------------------------------------
 
-        // Sections 3 and 7.2: the Background covers the stage, centred; the Portrait is the 1026 square standing 125 below
-        // the stage's bottom centre, its picture contained in it and standing on its bottom edge. Narration hides the plate
+        // Sections 3 and 7.2: the Background covers the stage, centred; the Portrait is the 1026 square standing on the
+        // stage's bottom centre, its picture contained in it and standing on its bottom edge. Narration hides the plate
         // and the Portrait, a speaker without a picture only the Portrait and a line without a picture the Background.
         [UnityTest]
         public IEnumerator ThePicturesAndThePlateFollowTheLine()
@@ -262,9 +262,9 @@ namespace StoryFlow.Tests
             Assert.That(ui.background.sprite, Is.SameAs(tall.Image));
             AssertNear(RectOf(background), new[] { 0f, 0f, 1920f, 1080f }, 0.5f, "a 16:9 picture covers the stage exactly");
             Assert.That(Drawn(portrait), Is.True, "a speaker with a picture shows the Portrait");
-            AssertNear(RectOf(portrait), new[] { 447f, 179f, 1026f, 1026f }, 0.5f, "the Portrait's square");
+            AssertNear(RectOf(portrait), new[] { 447f, 54f, 1026f, 1026f }, 0.5f, "the Portrait's square");
             Assert.That(picture.sprite, Is.SameAs(tall.Character.Image));
-            AssertNear(RectOf(picture), new[] { 618f, 179f, 684f, 1026f }, 0.5f, "Mara's 800x1200 picture draws 684x1026, centred (sheet 3)");
+            AssertNear(RectOf(picture), new[] { 618f, 54f, 684f, 1026f }, 0.5f, "Mara's 800x1200 picture draws 684x1026, centred (sheet 3)");
             Assert.That(Drawn(speaker), Is.True);
 
             var wide = Said("Look.", "Mara");
@@ -272,7 +272,7 @@ namespace StoryFlow.Tests
             wide.Image = Picture(1000, 1000);
             ui.HandleDialogueUpdated(wide);
             yield return WaitSettled(ui);
-            AssertNear(RectOf(picture), new[] { 447f, 692f, 1026f, 513f }, 0.5f, "a wide picture shrinks to the square's width and sits on its bottom edge");
+            AssertNear(RectOf(picture), new[] { 447f, 567f, 1026f, 513f }, 0.5f, "a wide picture shrinks to the square's width and sits on its bottom edge");
             var covered = RectOf(background);
             Assert.That(covered[2], Is.EqualTo(covered[3]).Within(0.5f), "a square picture keeps its shape");
             AssertNear(covered, new[] { 0f, -420f, 1920f, 1920f }, 0.5f, "covering the stage, cropped equally above and below");
