@@ -23,7 +23,7 @@ namespace StoryFlow.UI.Templates
     /// standing on the square's bottom edge; it hides for narration and for a speaker without one. The plate hides for
     /// narration. The Line keeps the line's breaks, a CRLF as one, and shows each of its text blocks on a line of its own
     /// after it; the box grows to show all of it. A new line types at <see cref="typeSpeed"/> characters a second, its
-    /// layout reserved from the start; a Stage click or Space completes it, and its options fade in only once it is
+    /// layout reserved from the start; a Stage click, Space or Enter completes it, and its options fade in only once it is
     /// typed. A line Back brings back shows at once. The Continue shows from a line's start on a line a click goes on
     /// from. The base, <see cref="StoryFlowTemplateUI"/>, does the keys, the highlight, the clicks, Back, Leave and the
     /// fades.

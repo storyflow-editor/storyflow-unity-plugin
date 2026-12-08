@@ -166,6 +166,28 @@ namespace StoryFlow.Tests
             Assert.That(NodeOf(component), Is.EqualTo(Options6), "with the field's focus gone 2 chooses the second option");
         }
 
+        // Enter and Keypad Enter on the keyboard go on from a line as Space does, once each even with an input module
+        // whose submit the same key fires, and with options shown and none highlighted go nowhere.
+        [UnityTest] public IEnumerator EnterGoesOnFromALine() => WithTestDevice<Keyboard>(keyboard => EnterWalk(keyboard, Key.Enter));
+        [UnityTest] public IEnumerator KeypadEnterGoesOnFromALine() => WithTestDevice<Keyboard>(keyboard => EnterWalk(keyboard, Key.NumpadEnter));
+
+        private IEnumerator EnterWalk(Keyboard keyboard, Key enter)
+        {
+            Events.gameObject.AddComponent<InputSystemUIInputModule>().AssignDefaultActions();
+            var component = Start(Import("parity"), BuiltInUIStyle.Subtitles);
+            var ui = (StoryFlowTemplateUI)component.DialogueUI;
+            yield return WaitSettled(ui);
+            Assert.That(NodeOf(component), Is.EqualTo(Narration));
+            yield return KeyPress(keyboard, enter);
+            Assert.That(NodeOf(component), Is.EqualTo(Speaker), enter + " goes on from a line, once");
+            yield return WaitSettled(ui);
+            yield return KeyPress(keyboard, enter);
+            Assert.That(NodeOf(component), Is.EqualTo(Options3), enter + " goes on to the options");
+            yield return WaitSettled(ui);
+            yield return KeyPress(keyboard, enter);
+            Assert.That(NodeOf(component), Is.EqualTo(Options3), enter + " with no option highlighted goes nowhere");
+        }
+
         private static IEnumerator KeyPress(Keyboard keyboard, Key key)
         {
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));

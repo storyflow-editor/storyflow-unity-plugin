@@ -43,13 +43,14 @@ namespace StoryFlow.UI.Templates
     /// moves it and a highlight hover gave goes when the pointer leaves. An option a new line shows under a still
     /// pointer is not hovered until the pointer moves over it. While a dialogue runs, 1 to 9 choose, Up and Down move the
     /// highlight (with none, Down takes the first option and Up the last; neither wraps), Enter or F choose the
-    /// highlighted option, Space goes on from a line that can and Escape leaves (see <see cref="StoryFlowTemplateInput"/>
-    /// for which keys count). The mouse wheel moves the highlight unless <see cref="PointerOverScrollable"/>. A key or a
-    /// wheel turn with Ctrl, Alt or a Command or Windows key held is the game's. The keys are not consumed: a game's own
-    /// bindings for them still fire.</para>
+    /// highlighted option, Space goes on from a line that can, Enter with no option highlighted does what Space does
+    /// and Escape leaves (see <see cref="StoryFlowTemplateInput"/> for which keys count). The mouse wheel moves the
+    /// highlight unless <see cref="PointerOverScrollable"/>. A key or a wheel turn with Ctrl, Alt or a Command or Windows
+    /// key held is the game's. The keys are not consumed: a game's own bindings for them still fire.</para>
     /// <para><b>A line that reveals itself.</b> While <see cref="Revealing"/>, such as while a typewriter types the line,
     /// the line's options wait hidden, taking no input, until the template calls <see cref="RevealOptions"/>; a Stage
-    /// click, Space or any other go on completes the reveal (<see cref="CompleteReveal"/>) rather than going on.</para>
+    /// click, Space, Enter or any other go on completes the reveal (<see cref="CompleteReveal"/>) rather than going
+    /// on.</para>
     /// <para><b>While the template or its options fade in</b> the keys, the wheel and clicks leave the options alone and
     /// an option taking the selection leaves the highlight where it was; hover still moves it. Escape, Leave and Back
     /// still act, and a line without options still goes on.</para>
@@ -175,8 +176,8 @@ namespace StoryFlow.UI.Templates
         protected virtual bool Revealing => false;
 
         /// <summary>
-        /// Completes the line's reveal at once, calling <see cref="RevealOptions"/>: a Stage click, Space or any other go
-        /// on does this while <see cref="Revealing"/>, in place of going on.
+        /// Completes the line's reveal at once, calling <see cref="RevealOptions"/>: a Stage click, Space, Enter or any
+        /// other go on does this while <see cref="Revealing"/>, in place of going on.
         /// </summary>
         protected virtual void CompleteReveal() { }
 
@@ -198,8 +199,9 @@ namespace StoryFlow.UI.Templates
 
         /// <summary>
         /// Answers <paramref name="key"/> as the template answers the keyboard, as if it went down this frame, and gives
-        /// whether it acted. Escape leaves and Space goes on from a line that can; while the options take input, 1 to 9
-        /// choose a shown option, Up and Down move the highlight and Enter or F choose the highlighted option.
+        /// whether it acted. Escape leaves and Space completes a line's reveal or goes on from a line that can; while the
+        /// options take input, 1 to 9 choose a shown option, Up and Down move the highlight and Enter or F choose the
+        /// highlighted option. Enter with no option highlighted, or while the options take no input, does what Space does.
         /// </summary>
         public bool PressKey(StoryFlowTemplateKey key)
         {
@@ -210,7 +212,9 @@ namespace StoryFlow.UI.Templates
                 Leave();
                 return true;
             }
-            if (key == StoryFlowTemplateKey.Space)
+            // Enter chooses the highlighted option; with none, or while the options take no input, it is Space.
+            bool enterChooses = key == StoryFlowTemplateKey.Enter && highlight >= 0 && OptionsAcceptInput;
+            if (key == StoryFlowTemplateKey.Space || (key == StoryFlowTemplateKey.Enter && !enterChooses))
             {
                 if (Revealing)
                 {

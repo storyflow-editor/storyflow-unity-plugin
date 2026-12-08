@@ -201,6 +201,36 @@ namespace StoryFlow.Tests
             Assert.That(component.IsDialogueActive(), Is.False, "Space goes on from the last line, which ends the dialogue");
         }
 
+        // Enter with no highlighted option does what Space does: completes a line's reveal, else goes on from a line
+        // that can, else nothing. With an option highlighted it chooses it, and F only ever chooses.
+        [UnityTest]
+        public IEnumerator EnterWithNoHighlightDoesWhatSpaceDoes()
+        {
+            var template = Build();
+            var component = Start(Import("parity"), BuiltInUIStyle.None, template);
+            yield return WaitSettled(template);
+            Assert.That(template.PressKey(StoryFlowTemplateKey.F), Is.False, "F never goes on from a line");
+            Assert.That(NodeOf(component), Is.EqualTo(Narration));
+            template.revealing = true;
+            Assert.That(template.PressKey(StoryFlowTemplateKey.Enter), Is.True, "Enter completes a line's reveal");
+            Assert.That(template.Completed, Is.EqualTo(1));
+            Assert.That(NodeOf(component), Is.EqualTo(Narration), "and goes no further");
+            Assert.That(template.PressKey(StoryFlowTemplateKey.Enter), Is.True);
+            Assert.That(NodeOf(component), Is.EqualTo(Speaker), "Enter goes on from a line without options");
+            Submit(StageOf(template).transform);
+            Assert.That(NodeOf(component), Is.EqualTo(Speaker), "the input module's submit on the frame of an Enter is the Enter the template answered");
+            Assert.That(template.PressKey(StoryFlowTemplateKey.Enter), Is.True, "even while the line fades in");
+            Assert.That(NodeOf(component), Is.EqualTo(Options3), "Enter goes on to the options");
+            yield return WaitSettled(template);
+            Assert.That(template.PressKey(StoryFlowTemplateKey.Enter), Is.False);
+            Assert.That(NodeOf(component), Is.EqualTo(Options3), "Enter with options shown and none highlighted goes nowhere");
+            var three = OptionTexts(component);
+            template.PressKey(StoryFlowTemplateKey.Down);
+            Assert.That(template.PressKey(StoryFlowTemplateKey.Enter), Is.True);
+            Assert.That(NodeOf(component), Is.EqualTo(Options6), "Enter chooses the highlighted option");
+            Assert.That(LastReply(component), Is.EqualTo(three[0]));
+        }
+
         [UnityTest]
         public IEnumerator TheInputModulesSubmitAndMoveWaitForAFrameWithoutTheDialogueKeys()
         {
