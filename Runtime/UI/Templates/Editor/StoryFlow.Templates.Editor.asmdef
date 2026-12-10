@@ -1,0 +1,21 @@
+{
+  "name": "StoryFlow.Templates.Editor",
+  "rootNamespace": "StoryFlow.UI.Templates.Editor",
+  "references": [
+    "StoryFlow.Templates",
+    "Unity.TextMeshPro",
+    "UnityEngine.UI",
+    "UnityEditor.UI"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

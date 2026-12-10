@@ -14,6 +14,7 @@ namespace StoryFlow.Tests
             RunLocalizationHardeningTests();
             RunDataReferenceTests();
             RunScriptNestingTests(); RunRollbackTests();
+            RunDialogueLogTests();
             RunLoopParityTests(); RunHandlerParityTests();
             RunLineInLoopBodyTests();
             RunSwitchOnEnumValueTests();

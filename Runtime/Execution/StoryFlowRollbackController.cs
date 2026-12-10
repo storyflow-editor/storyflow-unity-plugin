@@ -52,6 +52,7 @@ namespace StoryFlow.Execution
             {
                 var snapshot = context.CaptureRollback(entry, manager, PayloadLimit);
                 component.CaptureRollbackMedia(snapshot);
+                snapshot.LogMark = component.MarkDialogueLog();
                 history.Add(snapshot); bytes += snapshot.Bytes; Captures++;
                 while (history.Count > historyLimit + 1 || bytes > PayloadLimit)
                 { bytes -= history[0].Bytes; history.RemoveAt(0); }
@@ -83,11 +84,12 @@ namespace StoryFlow.Execution
             if (!available.CanGoBack) return new StoryFlowRollbackResult(false, available.Reason);
             restoring = true;
             StoryFlowRollbackRecovery recovery = null;
+            StoryFlowExecutionSnapshot prepared = null;
             var context = component.GetContext();
             try
             {
                 long prepareStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                var prepared = context.PrepareRollback(history[history.Count - 2], manager, PayloadLimit);
+                prepared = context.PrepareRollback(history[history.Count - 2], manager, PayloadLimit);
                 recovery = new StoryFlowRollbackRecovery(context.CaptureRollback(component.DialogueEntrySerial, manager, PayloadLimit), context, PayloadLimit);
                 component.CaptureRollbackRecovery(recovery);
                 if (!manager.OwnsRollback(this) || contentChanged) throw new RollbackException("contentChanged");
@@ -126,7 +128,14 @@ namespace StoryFlow.Execution
             var restoredState = context.CurrentDialogueState;
             var restoredEntry = component.DialogueEntrySerial;
             var restoredSession = component.DialogueLifecycleGeneration;
-            try { Publish(); component.PublishDialogueRestored(this, restoredSession, restoredEntry, restoredState); }
+            try
+            {
+                // The dialogue log goes back to how far it reached when the restored line was first shown
+                component.RestoreDialogueLog(prepared.LogMark, restoredState);
+                Publish();
+                component.PublishDialogueRestored(this, restoredSession, restoredEntry, restoredState);
+                component.PublishDialogueLog();
+            }
             finally { notifyingRestore = false; }
             return new StoryFlowRollbackResult(true);
         }

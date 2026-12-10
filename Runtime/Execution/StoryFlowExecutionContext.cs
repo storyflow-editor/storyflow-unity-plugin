@@ -195,6 +195,12 @@ namespace StoryFlow.Execution
         /// </summary>
         public bool EnteringDialogueViaEdge { get; set; }
 
+        /// <summary>
+        /// Set by a Set node with no outgoing edge that walks back to the line its exec input comes from. The
+        /// dialogue log enters that line again while it follows none, as in StoryFlow Editor. The line clears it.
+        /// </summary>
+        internal bool ReturningToLineBySet { get; set; }
+
         // =====================================================================
         // Initialization
         // =====================================================================
@@ -259,6 +265,7 @@ namespace StoryFlow.Execution
             ShouldPause = false;
             LastDialogueNodeId = null;
             EnteringDialogueViaEdge = false;
+            ReturningToLineBySet = false;
             warnedUnknownNodes.Clear();
             warnedMapNodes.Clear();
             warnedDataAssetNodes.Clear();
@@ -1372,6 +1379,7 @@ namespace StoryFlow.Execution
             ShouldPause = false;
             LastDialogueNodeId = null;
             EnteringDialogueViaEdge = false;
+            ReturningToLineBySet = false;
             PersistentBackgroundImage = null;
             // Unlike globalVars/characters/onceOnly below, this is a REFERENCE HOLDER minted
             // per Initialize rather than a manager-owned collection, so dropping it here

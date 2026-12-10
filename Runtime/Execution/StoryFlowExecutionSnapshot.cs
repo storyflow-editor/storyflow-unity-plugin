@@ -121,6 +121,8 @@ namespace StoryFlow.Execution
         internal Sprite Background;
         internal AudioClip LoopAudio;
         internal float LoopAudioTime;
+        // How far the dialogue log reached when this line was first shown, so Back trims the log to that
+        internal StoryFlowDialogueLogMark? LogMark;
     }
 
     // Only retained during one Back attempt. Historical checkpoints deliberately exclude
@@ -130,7 +132,7 @@ namespace StoryFlow.Execution
         internal readonly StoryFlowExecutionSnapshot Snapshot;
         private readonly StoryFlowNode nextNode;
         private readonly int evaluationDepth;
-        private readonly bool waiting, executing, paused, shouldPause, enteringDialogue;
+        private readonly bool waiting, executing, paused, shouldPause, enteringDialogue, returningToLine;
         internal AudioClip Audio, SourceClip;
         internal float AudioTime;
         internal bool AudioLoop, AudioPlaying, AudioWaiting, AudioAllowSkip;
@@ -141,12 +143,14 @@ namespace StoryFlow.Execution
             Snapshot = snapshot; nextNode = context.NextNode; evaluationDepth = context.EvaluationDepth;
             waiting = context.IsWaitingForInput; executing = context.IsExecuting; paused = context.IsPaused;
             shouldPause = context.ShouldPause; enteringDialogue = context.EnteringDialogueViaEdge;
+            returningToLine = context.ReturningToLineBySet;
         }
         internal void RestoreControl(StoryFlowExecutionContext context)
         {
             context.NextNode = nextNode; context.EvaluationDepth = evaluationDepth;
             context.IsWaitingForInput = waiting; context.IsExecuting = executing; context.IsPaused = paused;
             context.ShouldPause = shouldPause; context.EnteringDialogueViaEdge = enteringDialogue;
+            context.ReturningToLineBySet = returningToLine;
         }
     }
 
@@ -194,7 +198,7 @@ namespace StoryFlow.Execution
             // Clone first; every staging read uses the detached target state.
             var copy = new RollbackCopy(limit);
             var result = new StoryFlowExecutionSnapshot { Entry = source.Entry, Project = Project, Script = source.Script,
-                LoopAudio = source.LoopAudio, LoopAudioTime = source.LoopAudioTime,
+                LoopAudio = source.LoopAudio, LoopAudioTime = source.LoopAudioTime, LogMark = source.LogMark,
                 Node = copy.Text(source.Node), LastDialogue = copy.Text(source.LastDialogue), LastSource = copy.Text(source.LastSource),
                 RandomState = source.RandomState, Calls = copy.List(source.Calls, copy.Frame), Flows = copy.List(source.Flows, copy.Flow),
                 Loops = copy.List(source.Loops, copy.Loop), Nodes = copy.Map(source.Nodes, copy.Node),
@@ -238,7 +242,7 @@ namespace StoryFlow.Execution
             foreach (var pair in value.Nodes) nodeRuntimeStates.Add(pair.Key, pair.Value);
             localVariables = value.Locals; localVariableNameIndex = null; globalVariableNameIndex = null;
             CurrentDialogueState = value.Dialogue; PersistentBackgroundImage = value.Background;
-            NextNode = null; EvaluationDepth = 0; EnteringDialogueViaEdge = false;
+            NextNode = null; EvaluationDepth = 0; EnteringDialogueViaEdge = false; ReturningToLineBySet = false;
             IsWaitingForInput = true; IsExecuting = true; ShouldPause = true; IsPaused = false;
         }
     }

@@ -23,6 +23,14 @@ namespace StoryFlow
         Portrait,
         /// <summary>No fallback UI is created. Use when handling dialogue rendering yourself via C# events on StoryFlowComponent.</summary>
         None,
+        /// <summary>The Subtitles template from StoryFlow Editor's Library: a centred subtitle with the replies listed above it.</summary>
+        Subtitles = 3,
+        /// <summary>The Dialogue Wheel template from StoryFlow Editor's Library: replies on a ring near the bottom of the screen.</summary>
+        DialogueWheel = 4,
+        /// <summary>The Side Log template from StoryFlow Editor's Library: a side column that keeps the whole conversation.</summary>
+        SideLog = 5,
+        /// <summary>The Visual Novel template from StoryFlow Editor's Library: a large portrait over a text box, with the scene behind.</summary>
+        VisualNovel = 6,
     }
 
     /// <summary>
@@ -55,7 +63,7 @@ namespace StoryFlow
         [Tooltip("Optional dialogue UI handler. Receives dialogue state updates for rendering. When not assigned, a built-in UI is auto-created based on the selected UI Style (or skipped entirely when UIStyle is set to None).")]
         public StoryFlowDialogueUI DialogueUI;
 
-        [Tooltip("Built-in UI style used when no DialogueUI is assigned. Default shows the character portrait inside the dialogue panel. Portrait shows a large character image anchored to the bottom center of the screen. None disables the fallback so you can handle rendering yourself via C# events.")]
+        [Tooltip("Built-in UI style used when no DialogueUI is assigned. Default shows the character portrait inside the dialogue panel. Portrait shows a large character image anchored to the bottom center of the screen. None disables the fallback so you can handle rendering yourself via C# events. Subtitles, Dialogue Wheel, Side Log and Visual Novel create the matching dialogue template from StoryFlow Editor's Library.")]
         public BuiltInUIStyle UIStyle = BuiltInUIStyle.Default;
 
         [Header("Debugging")]
@@ -335,51 +343,58 @@ namespace StoryFlow
             _isDialogueActive = true;
             _context.IsExecuting = true;
 
-            // Notify manager
-            dialogueSessionManager = manager;
-            manager.NotifyDialogueStarted();
-            if (!IsCurrentDialogueSession(generation)) return;
-            BeginRollback(manager);
-            if (!IsCurrentDialogueSession(generation)) return;
-
-            // Auto-create fallback UI if none assigned (unless explicitly disabled via UIStyle = None)
-            if (DialogueUI == null && UIStyle != BuiltInUIStyle.None)
+            // The last dialogue's log stays readable until this one starts. The start publishes the change at its
+            // end, whichever way it ends.
+            Log.Clear();
+            try
             {
-                CreateFallbackUI();
+                // Notify manager
+                dialogueSessionManager = manager;
+                manager.NotifyDialogueStarted();
+                if (!IsCurrentDialogueSession(generation)) return;
+                BeginRollback(manager);
+                if (!IsCurrentDialogueSession(generation)) return;
+
+                // Auto-create fallback UI if none assigned (unless explicitly disabled via UIStyle = None)
+                if (DialogueUI == null && UIStyle != BuiltInUIStyle.None)
+                {
+                    CreateFallbackUI();
+                }
+                if (!IsCurrentDialogueSession(generation)) return;
+
+                // Auto-initialize UI binding if not already bound
+                if (DialogueUI != null && !DialogueUI.IsBoundTo(this))
+                    DialogueUI.InitializeWithComponent(this);
+                if (!IsCurrentDialogueSession(generation)) return;
+
+                // Fire events (after UI is created and bound so it receives them)
+                OnDialogueStarted?.Invoke();
+                if (!IsCurrentDialogueSession(generation)) return;
+                OnDialogueStartedEvent?.Invoke();
+                if (!IsCurrentDialogueSession(generation)) return;
+
+                NotifyScriptStarted(script.ScriptPath);
+                if (!IsCurrentDialogueSession(generation)) return;
+
+                // Begin execution from the start node
+                var startNode = script.GetNode(script.StartNodeId ?? "0");
+                if (startNode == null)
+                {
+                    BroadcastError($"Cannot start dialogue: start node \"{script.StartNodeId ?? "0"}\" not found in script \"{script.ScriptPath}\".");
+                    StopDialogue();
+                    return;
+                }
+
+                var errorsBefore = reportedErrors;
+                ProcessNode(startNode);
+
+                // The first walk stopped on an error before showing a line, so nothing can be shown. The dialogue ends
+                // rather than staying active, where it would refuse every save load until the game stopped it.
+                if (reportedErrors != errorsBefore && IsCurrentDialogueSession(generation) && !_context.IsWaitingForInput &&
+                    _context.NextNode == null && string.IsNullOrEmpty(_context.CurrentDialogueState?.NodeId))
+                    StopDialogue();
             }
-            if (!IsCurrentDialogueSession(generation)) return;
-
-            // Auto-initialize UI binding if not already bound
-            if (DialogueUI != null && !DialogueUI.IsBoundTo(this))
-                DialogueUI.InitializeWithComponent(this);
-            if (!IsCurrentDialogueSession(generation)) return;
-
-            // Fire events (after UI is created and bound so it receives them)
-            OnDialogueStarted?.Invoke();
-            if (!IsCurrentDialogueSession(generation)) return;
-            OnDialogueStartedEvent?.Invoke();
-            if (!IsCurrentDialogueSession(generation)) return;
-
-            NotifyScriptStarted(script.ScriptPath);
-            if (!IsCurrentDialogueSession(generation)) return;
-
-            // Begin execution from the start node
-            var startNode = script.GetNode(script.StartNodeId ?? "0");
-            if (startNode == null)
-            {
-                BroadcastError($"Cannot start dialogue: start node \"{script.StartNodeId ?? "0"}\" not found in script \"{script.ScriptPath}\".");
-                StopDialogue();
-                return;
-            }
-
-            var errorsBefore = reportedErrors;
-            ProcessNode(startNode);
-
-            // The first walk stopped on an error before showing a line, so nothing can be shown. The dialogue ends
-            // rather than staying active, where it would refuse every save load until the game stopped it.
-            if (reportedErrors != errorsBefore && IsCurrentDialogueSession(generation) && !_context.IsWaitingForInput &&
-                _context.NextNode == null && string.IsNullOrEmpty(_context.CurrentDialogueState?.NodeId))
-                StopDialogue();
+            finally { PublishDialogueLog(); }
         }
         private bool IsCurrentDialogueSession(ulong generation) => _isDialogueActive && dialogueLifecycleGeneration == generation;
 
@@ -465,6 +480,11 @@ namespace StoryFlow
                 return;
             }
 
+            // The dialogue log takes the option's label as shown, then the wire takes the story off the line, whose
+            // entry keeps what it showed
+            Log.Reply(_context.CurrentDialogueState.Options?.Find(option => option.Id == optionId)?.Text);
+            Log.Leave();
+
             if (targetNode.Type == Data.StoryFlowNodeType.Dialogue)
                 _context.EnteringDialogueViaEdge = true;
 
@@ -533,6 +553,9 @@ namespace StoryFlow
                 return;
             }
 
+            // The wire takes the story off the line: its dialogue log entry keeps what it showed
+            Log.Leave();
+
             if (targetNode.Type == Data.StoryFlowNodeType.Dialogue)
                 _context.EnteringDialogueViaEdge = true;
 
@@ -557,6 +580,8 @@ namespace StoryFlow
                 StopDialogueAudio();
 
             _isDialogueActive = false;
+            // The dialogue log stays readable after the end, until the next start clears it
+            Log.Leave();
 
             if (_context != null)
             {
@@ -3104,7 +3129,15 @@ namespace StoryFlow
         {
             var controller = rollback;
             controller?.EnterExecution();
-            try { ProcessNodeCore(node); } finally { controller?.ExitExecution(); }
+            dialogueWalks++;
+            try { ProcessNodeCore(node); }
+            finally
+            {
+                dialogueWalks--;
+                controller?.ExitExecution();
+                // Once the outermost walk is over, so OnDialogueLogChanged's observers never run mid-walk
+                PublishDialogueLog();
+            }
         }
 
         // Upper bound on the nodes one walk may process when its loops keep making progress.
@@ -3590,14 +3623,28 @@ namespace StoryFlow
             OnBackgroundImageChanged = null;
             OnScriptStarted = null;
             OnScriptEnded = null;
+            OnDialogueLogChanged = null;
+
+            // A template a UI Style made goes with its component; one the game assigned stays.
+            if (ownedTemplate != null) Destroy(ownedTemplate);
+            ownedTemplate = null;
         }
 
         // =====================================================================
         // Fallback UI
         // =====================================================================
 
+        // The template instance a template UI Style made, which this component destroys with itself.
+        private GameObject ownedTemplate;
+
         private void CreateFallbackUI()
         {
+            if (UIStyle >= BuiltInUIStyle.Subtitles)
+            {
+                CreateTemplateUI();
+                return;
+            }
+
             string typeName = UIStyle == BuiltInUIStyle.Portrait
                 ? "StoryFlow.UI.StoryFlowRuntimeUIPortrait"
                 : "StoryFlow.UI.StoryFlowRuntimeUI";
@@ -3611,6 +3658,29 @@ namespace StoryFlow
                 uiType.GetMethod("Build")?.Invoke(runtimeUI, null);
                 DialogueUI = runtimeUI as StoryFlow.UI.StoryFlowDialogueUI;
             }
+        }
+
+        /// <summary>
+        /// Makes the template the UI Style names from its prefab in a Resources folder, as a root of the active scene
+        /// that this component owns. Without the prefab, or with no dialogue UI on it, it logs one error and the
+        /// dialogue runs with no UI.
+        /// </summary>
+        private void CreateTemplateUI()
+        {
+            string path = "StoryFlow/Templates/StoryFlow" + UIStyle;
+            var prefab = Resources.Load<GameObject>(path);
+            var instance = prefab != null ? Instantiate(prefab) : null;
+            var ui = instance != null ? instance.GetComponent<StoryFlow.UI.StoryFlowDialogueUI>() : null;
+            if (ui == null)
+            {
+                if (instance != null) Destroy(instance);
+                Debug.LogError($"[StoryFlow] No dialogue template prefab with a dialogue UI at Resources/{path} for the UI Style {UIStyle}, so this dialogue runs with no UI.");
+                return;
+            }
+
+            if (ownedTemplate != null) Destroy(ownedTemplate);
+            ownedTemplate = instance;
+            DialogueUI = ui;
         }
     }
 }
