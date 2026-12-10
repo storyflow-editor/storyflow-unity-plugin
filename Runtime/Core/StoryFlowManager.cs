@@ -370,8 +370,9 @@ namespace StoryFlow
         // guarantees the value is a code the loaded project carries (it snaps to the project's
         // source language otherwise), so a project with no sidecar asks in its source language
         // and every .sfd value answers with its own text. What the language does to a read is
-        // StoryFlowDataAssetStore.TryRead's business — declarations localize, overrides and
-        // session writes never do (localization spec §2's amendment of 2026-08-27).
+        // StoryFlowDataAssetStore.TryRead's business — declarations and version 2 authored
+        // overrides localize, gated on the root-most declaration's Localizable flag; older
+        // exports keep their overrides literal, and session writes never localize.
         //
         // Shared store writes advance the overlay revision. Every live context observes it
         // before evaluation and drops derived caches while preserving completed exec outputs.
