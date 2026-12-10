@@ -474,9 +474,18 @@ namespace StoryFlow
             var targetNode = edge != null ? _context.CurrentScript.GetNode(edge.Target) : null;
             if (targetNode == null)
             {
-                // Nothing to walk: the line stays up and keeps taking input (HTML handleOptionClick)
-                _context.IsWaitingForInput = true;
-                _context.ShouldPause = true;
+                // Nothing to walk: the line stays up and is shown again at once, without a used once-only option, as
+                // StoryFlow Editor does. Like the walk-ended fallthrough it is not entered again: no reply or new log
+                // entry, no audio restart, no tags and the same entry serial, so Back stays where it was.
+                var dialogueNode = _context.CurrentScript?.GetNode(_context.CurrentDialogueState.NodeId);
+                if (dialogueNode == null)
+                {
+                    _context.IsWaitingForInput = true;
+                    _context.ShouldPause = true;
+                    return;
+                }
+                _context.EnteringDialogueViaEdge = false;
+                ProcessNode(dialogueNode);
                 return;
             }
 

@@ -13,6 +13,11 @@ namespace StoryFlow.Tests
             Run("Walk that dead-ends on a Branch keeps the line usable", () => ParityDeadEnd("{'id':'tail','type':'branch','value':true}", ""));
             Run("For Each whose Completed is unconnected keeps the line usable", ParityDeadEndAfterLoop);
             Run("Option with nothing connected keeps the line usable", ParityUnconnectedOption);
+            foreach (bool rollback in new[] { false, true })
+            {
+                Run("Once-only option with nothing connected redraws the line without it, rollback " + rollback, () => ParityDeadEndRedraw("once", "idle,next", rollback));
+                Run("Option with nothing connected redraws the line, rollback " + rollback, () => ParityDeadEndRedraw("idle", "once,idle,next", rollback));
+            }
             Run("Set Array with nothing wired to its array input keeps the variable", ParitySetArrayUnwired);
             Run("Wired Set Array copies the source array", ParitySetArrayCopies);
             Run("Set Array Element writes the element back to the variable", ParitySetArrayElement);
@@ -144,6 +149,47 @@ namespace StoryFlow.Tests
             {
                 c.SelectOption("idle");
                 AssertEqual("main.json:A waiting log=[] done=0 loops=0 errors=0", LoopState(c, errors), "the line still takes input");
+            });
+        }
+
+        // Start -> line P: On -> line A (tag Mood, resets audio). A: Once (once-only) and Idle with nothing connected, Next -> line B.
+        // A pick with nothing connected shows A again at once, as StoryFlow Editor does: one OnDialogueUpdated with the
+        // options left, the line and its log entry kept, no reply, no tag, no new entry and the audio left playing.
+        private static void ParityDeadEndRedraw(string pick, string optionsAfter, bool rollback)
+        {
+            var story = new Dictionary<string, JObject> { ["main.json"] = LoopScript(@"[{'id':'P','type':'dialogue','text':'Pick','choices':[{'id':'on','text':'On'}]},
+                {'id':'A','type':'dialogue','text':'Hello','tags':['mood'],'audioReset':true,
+                    'choices':[{'id':'once','text':'Once','onceOnly':true},{'id':'idle','text':'Idle'},{'id':'next','text':'Next'}]},
+                {'id':'B','type':'dialogue','text':'Bye','choices':[]}]",
+                new[] { RegressionEdge("0", "P"), RegressionEdge("P", "A", "on"), RegressionEdge("A", "B", "next") }) };
+            WithLoopStory(rollback, story, (c, errors) =>
+            {
+                c.SelectOption("on");
+                AssertEqual("main.json:A", LoopAt(c), "On reaches line A");
+                AssertEqual("once,idle,next", string.Join(",", c.GetCurrentDialogue().Options.Select(option => option.Id)), "A shows every option");
+                // The line's voice as PlayDialogueAudio leaves it; the stubs have no AudioSource to play it on.
+                var clip = new UnityEngine.AudioClip();
+                typeof(StoryFlowComponent).GetProperty(nameof(StoryFlowComponent.CurrentDialogueAudioClip)).SetValue(c, clip);
+                var text = c.GetCurrentDialogue().Text; var entry = c.DialogueEntrySerial;
+                var log = string.Join("|", c.DialogueLog.Select(e => e.Kind + ":" + e.NodeId + ":" + e.Text));
+                var updates = new List<string>(); var tags = new List<string>();
+                c.OnDialogueUpdated += state => updates.Add(state.NodeId + ":" + string.Join(",", state.Options.Select(option => option.Id)));
+                c.OnDialogueTagReached += tags.Add;
+                c.SelectOption(pick);
+                AssertEqual("A:" + optionsAfter, string.Join("|", updates), "one redraw with the options left");
+                AssertEqual("main.json:A", LoopAt(c), "the line stays");
+                AssertTrue(c.IsWaitingForInput(), "the line still takes input");
+                AssertEqual(text, c.GetCurrentDialogue().Text, "the line's text is unchanged");
+                AssertEqual(log, string.Join("|", c.DialogueLog.Select(e => e.Kind + ":" + e.NodeId + ":" + e.Text)), "no reply and no new log entry");
+                AssertEqual(entry, c.DialogueEntrySerial, "the line is not entered again");
+                AssertEqual(0, tags.Count, "no tag fires again");
+                AssertTrue(ReferenceEquals(clip, c.CurrentDialogueAudioClip), "the audio is not reset");
+                AssertEqual(0, errors.Count, "no error");
+                if (!rollback) return;
+                AssertTrue(c.GoBack().Ok, "Back after the pick");
+                AssertEqual("main.json:P", LoopAt(c), "Back returns to the line before A");
+                c.SelectOption("on");
+                AssertEqual("once,idle,next", string.Join(",", c.GetCurrentDialogue().Options.Select(option => option.Id)), "Back restores the once-only option");
             });
         }
 
